@@ -1,11 +1,12 @@
 # MangaFlow
 
-İngilizce manga ve webtoon görsellerindeki metni Tesseract OCR ile okuyup Türkçeye çeviren Chrome/Edge Manifest V3 eklentisi. Çeviri Chrome'un cihaz üzerindeki yerleşik çevirisi (Chrome 138+), yerel OPUS-MT, isteğe bağlı yerel Ollama/Qwen veya deneysel WebGPU/Qwen üzerinden yapılır.
+İngilizce manga ve webtoon görsellerindeki metni PP-OCR (PaddleOCR, varsayılan) veya Tesseract OCR ile okuyup Türkçeye çeviren Chrome/Edge Manifest V3 eklentisi. Çeviri Chrome'un cihaz üzerindeki yerleşik çevirisi (Chrome 138+), yerel OPUS-MT, isteğe bağlı yerel Ollama/Qwen veya deneysel WebGPU/Qwen üzerinden yapılır.
 
 **Sürüm: 0.3.1-rc1 — geliştirmeye açık sürüm adayı.** Genel çeviri kalitesi ve tüm manga sitelerinde kararlılık garanti edilmez.
 
 | Bileşen | Doğrulanan durum |
 |---|---|
+| PP-OCR (PaddleOCR) İngilizce OCR — varsayılan | PP-OCRv6 tiny algılama + en_PP-OCRv5 tanıma, onnxruntime-web WASM. Gerçek telefon ekran görüntüsü örneğinde (6 sayfa, 9 balon) 9/9 tam doğru; programatik manhwa sayfalarında Tesseract'tan belirgin şekilde doğru |
 | Tesseract İngilizce OCR | Gerçek metin, 24.000 piksel programatik görsel ve sınırlı gerçek manga testi yapıldı |
 | OPUS-MT İngilizce → Türkçe | Gerçek çıkarım, önbellek ve katman bağlantısı test edildi |
 | Ollama / Qwen | Gerçek Chrome bağlantısı ve kısa çeviri isteği test edildi; 1.5B modelde anlam hataları gözlendi |
@@ -89,6 +90,7 @@ Eklenti kimliği ayarlar ekranında ve tarayıcının eklenti ayrıntılarında 
 
 - `content.js`: gözlemciler, sınırlı görev kuyruğu, Pipeline ve IndexedDB.
 - `ocr-engine.js`: tekrar kullanılan Tesseract, örtüşmeli parçalar ve iptal.
+- `ocr-paddle.js`: PP-OCR motoru (DBNet algılama, CTC tanıma, satır birleştirme); açılır penceredeki "Metin okuma (OCR)" ayarıyla seçilir.
 - `overlay-renderer.js`: ölçeklenen metin katmanı.
 - `translation-contract.js`, `translator.d.ts`: ortak çeviri arayüzü, sıralı balonlar, sözlük, bağlam ve doğrulama.
 - `translator-providers.js`: OPUS, Ollama ve WebGPU sağlayıcıları.

@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS = {
   showOriginal: false,
   fontScale: 1,
   profile: "balanced",
-  readingDirection:'ltr',translationMode:'chrome',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
+  readingDirection:'ltr',ocrEngine:'paddle',translationMode:'chrome',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
   debugMock: false
 };
 const KEY = "mangaflow.settings";
@@ -51,6 +51,7 @@ function sanitizeSettings(raw) {
   s.autoTranslate = !!s.autoTranslate;
   s.showOriginal = !!s.showOriginal;
   s.debugMock = !!s.debugMock;
+  if (s.ocrEngine !== "paddle" && s.ocrEngine !== "tesseract") s.ocrEngine = DEFAULT_SETTINGS.ocrEngine;
   return {...s,...globalThis.MangaFlowTranslation.options(s)};
 }
 async function loadSettings() {
@@ -87,6 +88,7 @@ function render(status) {
   $("fontScale").value = String(s.fontScale);
   $("profile").value = s.profile;
   $("readingDirection").value = s.readingDirection || "ltr";
+  $("ocrEngine").value = s.ocrEngine;
   $("status").textContent = `Görsel: ${status.total} · Kuyrukta: ${status.queued} · İşleniyor: ${status.running} · Tamamlanan: ${status.done} · Başarısız: ${status.failed}
 OCR: ${status.ocrEngine}
 Çeviri: ${status.translator}
@@ -165,6 +167,7 @@ async function init() {
   $("fontScale").addEventListener("change", (e) => void change({ fontScale: Number(e.target.value) }));
   $("profile").addEventListener("change", (e) => void change({ profile: e.target.value }));
   $("readingDirection").addEventListener("change", (e) => void change({ readingDirection: e.target.value }));
+  $("ocrEngine").addEventListener("change", (e) => void change({ ocrEngine: e.target.value }));
   $("clearCache").addEventListener("click", async () => {
     const r = await send({ type: "clearCache" });
     render(r.ok ? r.status : null);
