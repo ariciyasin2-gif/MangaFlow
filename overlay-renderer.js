@@ -20,12 +20,30 @@
     }
     return lines;
   }
+  // Metin gerçek yazı tipiyle ölçülür (karakter sayısı tahmini kalın harflerde taşıyor, "efendim..!" gibi kelimeler bölünüyordu).
+  let measureCtx;
+  function measurer(size, weight = 700) {
+    measureCtx ??= (typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas")).getContext("2d");
+    if (!measureCtx) return null;
+    measureCtx.font = `${weight} ${size}px ${FONT}`;
+    return (t) => measureCtx.measureText(t).width;
+  }
+  /** Kelimeleri genişliğe göre satırlara böler; tek başına sığmayan kelime varsa Infinity döner (o boyut kullanılmaz). */
+  function measuredLines(text, width, measure) {
+    let lines = 1, cur = 0; const space = measure(" ");
+    for (const word of text.split(/\s+/).filter(Boolean)) {
+      const w = measure(word);
+      if (w > width) return Infinity;
+      if (!cur) cur = w; else if (cur + space + w <= width) cur += space + w; else { lines++; cur = w; }
+    }
+    return lines;
+  }
   function fitFontSize(boxW, boxH, text, minPx = 8, maxPx = 28, scale = 1) {
     const lo = Math.max(4, Math.round(minPx * scale));
     const hi = Math.max(lo, Math.round(maxPx * scale));
     for (let size = hi; size >= lo; size--) {
-      const maxChars = Math.floor(boxW / (size * 0.52));
-      const lines = countLines(text, maxChars);
+      const measure = measurer(size);
+      const lines = measure ? measuredLines(text, boxW, measure) : countLines(text, Math.floor(boxW / (size * 0.56)));
       if (lines * size * 1.15 <= boxH) return size;
     }
     return lo;
@@ -58,6 +76,22 @@
     return { bg: `#${hex(r)}${hex(g)}${hex(b)}`, fg, dark: fg === "#ffffff", luminance: L };
   }
   const HOST_ID = "mangaflow-root";
+  /** Sitenin "!important" kuralları (div kenarlığı, boşluk, boyut sınırı) kutuları bozmasın: satır içi !important onları yener. */
+  function guard(node) {
+    for (const [k, v] of [["border", "0"], ["margin", "0"], ["min-width", "0"], ["min-height", "0"], ["max-width", "none"], ["max-height", "none"], ["float", "none"], ["transform", "none"], ["filter", "none"]]) node.style.setProperty(k, v, "important");
+  }
+  /** Neredeyse beyaz/siyah zemini (JPEG gürültüsü) tam beyaz/siyaha yuvarlar; yoksa yumuşak kenarda soluk bir kare seçilir. */
+  function snap(bg) {
+    const m = /^#([0-9a-f]{6})$/i.exec(bg || "#ffffff");
+    if (!m) return bg;
+    const v = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+    if (v.every((c) => c >= 240)) return "#ffffff";
+    if (v.every((c) => c <= 16)) return "#000000";
+    return bg;
+  }
+  // Türkçe karakterleri tam destekleyen, okunaklı sistem yazı tipleri (Windows: Segoe UI, macOS: SF, Linux/Android: Roboto/Noto).
+  const FONT = '"Segoe UI Variable Display","Segoe UI",-apple-system,BlinkMacSystemFont,Roboto,"Noto Sans","Helvetica Neue",Arial,sans-serif';
+  const REDUCED_MOTION = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   class OverlayRenderer {
     host;
     layers = /* @__PURE__ */ new Map();
@@ -97,10 +131,13 @@
       bubbles = bubbles.filter((b) => typeof b.tr === "string" && b.tr);
       if (bubbles.length === 0 || !img.isConnected) return;
       const el = document.createElement("div");
+      el.style.all = "initial";
+      guard(el);
       el.style.position = "absolute";
       el.style.overflow = "hidden";
       const spans = bubbles.map((b) => {
         const d = document.createElement("div");
+        d.style.all = "initial";   // Sitenin CSS'i (div kuralları, yazı tipi, kenarlık) kutuları bozmasın.
         Object.assign(d.style, {
           position: "absolute",
           boxSizing: "border-box",
@@ -108,19 +145,34 @@
           alignItems: "center",
           justifyContent: "center",
           textAlign: "center",
-          padding: "2px 3px",
-          background: b.bg ?? "#ffffff",
+          padding: "3px 6px",
+          background: snap(b.bg),
           color: b.fg ?? "#111111",
-          fontFamily: '"Comic Neue","Comic Sans MS",system-ui,sans-serif',
+          fontFamily: FONT,
           fontWeight: "700",
           lineHeight: "1.15",
-          wordBreak: "break-word",
+          letterSpacing: "0.005em",
           overflow: "hidden",
-          borderRadius: "6px"
+          pointerEvents: "auto",
+          cursor: "text",
+          transition: "box-shadow .15s ease"
         });
-        d.textContent = b.tr;
-        d.title = b.text+' (çift tıklayarak düzelt)';d.style.pointerEvents='auto';if(b.confidence<65)d.style.outline='1px dashed #e98b20';d.ondblclick=()=>{const tr=prompt('Türkçe metni düzelt:',b.tr);if(tr!==null){b.tr=tr;d.textContent=tr;this.setFontScale(this.fontScale);}};
+        guard(d);
+        d.lang = "tr";
+        d.title = b.text + " (çift tıklayarak düzelt)";
+        const t = document.createElement("span");
+        t.style.all = "initial";
+        Object.assign(t.style, { display: "block", font: "inherit", color: "inherit", lineHeight: "inherit", letterSpacing: "inherit", textAlign: "center", overflowWrap: "break-word", hyphens: "manual", textWrap: "balance", outline: "none", whiteSpace: "pre-wrap" });
+        t.textContent = b.tr;
+        d.appendChild(t);
+        // Düşük güvenli OCR: kesikli çerçeve yerine köşede küçük turuncu nokta.
+        if (b.confidence < 65) { const dot = document.createElement("span"); dot.style.all = "initial"; Object.assign(dot.style, { position: "absolute", top: "3px", right: "3px", width: "6px", height: "6px", borderRadius: "50%", background: "#f59e0b", boxShadow: "0 0 0 1.5px " + snap(b.bg) }); dot.title = "OCR emin değil; metin hatalı olabilir"; d.appendChild(dot); }
+        d.addEventListener("mouseenter", () => { if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow + ", 0 0 0 2px #8b5cf6aa"; });
+        d.addEventListener("mouseleave", () => { if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow; });
+        d.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); this.edit(d, t, b); });
         el.appendChild(d);
+        // Yumuşak belirme (yalnızca saydamlık: konum/boyut değişmez).
+        if (!REDUCED_MOTION && d.animate) d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
         return d;
       });
       this.host.appendChild(el);
@@ -128,6 +180,30 @@
       this.layers.set(img, layer);
       this.ro?.observe(img);
       this.position(layer);
+    }
+    /** Kutunun içinde düzenleme: Enter kaydeder, Esc vazgeçer, Shift+Enter yeni satır. Tuşlar siteye (sayfa kısayolları) gitmez. */
+    edit(d, t, b) {
+      if (d.dataset.editing) return;
+      const before = t.textContent;
+      d.dataset.editing = "1";
+      d.style.boxShadow = d.dataset.glow + ", 0 0 0 2px #8b5cf6";
+      t.contentEditable = "plaintext-only";
+      t.focus();
+      getSelection()?.selectAllChildren(t);
+      const stop = (e) => e.stopPropagation();
+      const finish = (save) => {
+        t.removeEventListener("keydown", key, true); t.removeEventListener("blur", blur);
+        for (const k of ["keyup", "keypress", "input"]) t.removeEventListener(k, stop, true);
+        t.contentEditable = "false"; delete d.dataset.editing; d.style.boxShadow = d.dataset.glow;
+        const text = t.textContent.trim();
+        if (save && text) { b.tr = text; t.textContent = text; } else t.textContent = before;
+        const l = [...this.layers.values()].find((x) => x.el === d.parentElement);
+        if (l) { l.lastW = -1; this.position(l); }
+      };
+      const key = (e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); finish(false); } else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); finish(true); } };
+      const blur = () => finish(true);
+      t.addEventListener("keydown", key, true); t.addEventListener("blur", blur);
+      for (const k of ["keyup", "keypress", "input"]) t.addEventListener(k, stop, true);
     }
     remove(img) {
       const l = this.layers.get(img);
@@ -188,7 +264,14 @@
         d.style.top = `${oy + b.box.y * H - padY}px`;
         d.style.width = `${w}px`;
         d.style.height = `${h}px`;
-        d.style.fontSize = `${fitFontSize(w - 6, h - 4, b.tr, 8, 28, this.fontScale)}px`;
+        const size = fitFontSize(w - 12, h - 6, b.tr, 8, 40, this.fontScale), bg = snap(b.bg);
+        d.style.fontSize = `${size}px`;
+        // Balon gibi yuvarlak köşe ve kendi renginde yumuşak kenar: kutu balonun içine karışır, sert dikdörtgen görünmez.
+        d.style.borderRadius = `${Math.round(Math.min(18, Math.min(w, h) * 0.3))}px`;
+        const f = Math.round(Math.max(2, Math.min(10, Math.min(w, h) * 0.12)));
+        d.dataset.glow = `0 0 ${f}px ${Math.ceil(f / 2)}px ${bg}`;
+        if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow;
+        d.style.textShadow = `0 0 2px ${bg}, 0 0 1px ${bg}`;
       });
     }
   }
