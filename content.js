@@ -745,6 +745,8 @@
         attempts.set(key, n);
         const permanent = permanentKeys.has(key);
         if (permanent || n >= MAX_ATTEMPTS) {
+          // Deneme hakkı bitti: besleyici (feeder) her 1,5 sn'de yeniden kuyruğa almasın; "Geçerli sayfayı çevir" sıfırlar.
+          permanentKeys.add(key);
           finished.add(key);if(finished.size>5000)finished.delete(finished.values().next().value);
           failed++;
         } else if (gen === generation) {
