@@ -292,7 +292,9 @@
     start() {
       if (this.ioVisible) return;
       this.ioVisible = new IntersectionObserver((es) => this.onIo(es, "visible"), { rootMargin: "0px" });
-      this.ioNear = new IntersectionObserver((es) => this.onIo(es, "near"), { rootMargin: "100% 0px 300% 0px" });
+      // Webtoon önden yükleme: aşağıda 5 ekran boyu. Üst sınır bilinçli olarak 1 ekran: geçilen görselin işini sürdürmek
+      // (200% denendi) sıradaki görünür görseli geciktirdi; kısmi çeviri ve OCR önbelleği iptalde korunur.
+      this.ioNear = new IntersectionObserver((es) => this.onIo(es, "near"), { rootMargin: "100% 0px 500% 0px" });
       this.mo = new MutationObserver((muts) => {
         for (const m of muts) {
           if (m.type === "attributes") {
@@ -558,6 +560,45 @@
   function abortIfNeeded(signal) {
     if (signal.aborted) throw new DOMException("İptal edildi", "AbortError");
   }
+  /** Balon kutularının altındaki zemin rengini küçültülmüş bir kopyadan örnekler (koyu zeminde koyu kutu + beyaz yazı). Hata olursa null döner. */
+  async function sampleBalloonColors(data,bubbles){
+    const colors=globalThis.MangaFlowOverlay?.balloonColors;
+    if(!colors||typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function'||!bubbles.length)return null;
+    let blob;try{blob=await (await fetch(data)).blob();}catch{
+      const m=/^data:([^;,]*)(;base64)?,(.*)$/s.exec(data||'');if(!m)return null;
+      blob=new Blob([m[2]?Uint8Array.from(atob(m[3]),c=>c.charCodeAt(0)):new TextEncoder().encode(decodeURIComponent(m[3]))],{type:m[1]||'image/png'});}
+    const probe=await createImageBitmap(blob);
+    const scale=Math.min(1,256/probe.width),W=Math.max(1,Math.round(probe.width*scale)),H=Math.max(1,Math.round(probe.height*scale));
+    const canvas=new OffscreenCanvas(W,H),g=canvas.getContext('2d',{willReadFrequently:true});g.drawImage(probe,0,0,W,H);probe.close?.();
+    return bubbles.map(b=>{
+      // Kaplama kutusuyla aynı dolgu (overlay-renderer: yatay %6, dikey %12).
+      const x0=Math.max(0,Math.floor((b.box.x-b.box.w*0.06)*W)),y0=Math.max(0,Math.floor((b.box.y-b.box.h*0.12)*H));
+      const x1=Math.min(W,Math.ceil((b.box.x+b.box.w*1.06)*W)),y1=Math.min(H,Math.ceil((b.box.y+b.box.h*1.12)*H));
+      if(x1<=x0||y1<=y0)return null;
+      return colors(g.getImageData(x0,y0,x1-x0,y1-y0).data);
+    });
+  }
+  /** İlk parça küçük tutulur ki okuyucu ilk balonu hemen görsün; sonrakiler bağlamı korumak için sırayla çevrilir. */
+  const CHUNK_PLAN=[2,4];
+  function chunkRanges(n,plan=CHUNK_PLAN){const out=[];let i=0,k=0;while(i<n){const size=plan[Math.min(k++,plan.length-1)];out.push([i,Math.min(n,i+size)]);i+=size;}return out;}
+  /** Balonları küçük, sıralı parçalarla çevirir. Her parça kendi istek kimliğiyle önbelleğe alınır (iptal sonrası tekrar iş yapılmaz);
+   *  tam yanıt yalnızca bütün parçalar bitince döner. Önceki parçaların kaynak/çevirisi sonraki parçaya bağlam olarak verilir. */
+  async function translateProgressively({request,bubbles,translator,cache,expected,signal,onPartial,plan}){
+    const ranges=chunkRanges(request.balloons.length,plan),translations=new Array(request.balloons.length).fill(null);
+    const warnings=[],engines=[];let metrics=null;
+    for(const [a,b] of ranges){abortIfNeeded(signal);
+      const previous=[...request.previous,...request.balloons.slice(0,a).map((x,i)=>({source:x.text,translation:translations[i]}))];
+      const part=ranges.length===1?request:Contract.normalizeRequest({balloons:request.balloons.slice(a,b),previous,glossary:request.glossary,context:request.context});
+      let r=ranges.length===1?null:await cache.get('tr',Contract.cacheIdentity(expected,part),expected.version);
+      if(!r){r=await translator.translate(part,signal,expected);abortIfNeeded(signal);Contract.validate(r.translations,part,false);
+        if(ranges.length>1)await cache.put('tr',Contract.cacheIdentity(r.engine,part),r,r.engine.version);}
+      for(let i=a;i<b;i++)translations[i]=r.translations[i-a];
+      for(const w of r.warnings||[])if(!warnings.includes(w))warnings.push(w);
+      engines.push(r.engine);metrics=r.metrics??metrics;
+      if(b<request.balloons.length)onPartial?.(bubbles.map((x,i)=>({...x,tr:translations[i],engine:r.engine.id})));}
+    const engine=engines.at(-1),complete=engines.every(e=>e.id===engine.id&&e.model===engine.model&&e.version===engine.version);
+    return {complete,full:{translations,engine,warnings,metrics}};
+  }
   class Pipeline {
     constructor(deps) {
       this.deps = deps;
@@ -565,7 +606,8 @@
     keyFor(img) {
       return imageKey(img.currentSrc || img.src, img.naturalWidth, img.naturalHeight);
     }
-    async process(img, signal) {
+    /** onPartial(result): çeviriler geldikçe sıralı balon dizisi; bekleyen balonlarda tr=null. */
+    async process(img, signal, onPartial) {
       const timing={started:performance.now(),ocrMs:0,translationMs:0,ocrCacheHit:false};
       const { ocr, translator, cache } = this.deps;
       if(img.naturalWidth>8192||img.naturalWidth*img.naturalHeight>180000000)throw new PermanentError("Görsel güvenli bellek sınırını aşıyor");
@@ -589,6 +631,8 @@
       }
       delete img.__mfData;timing.ocrMs=performance.now()-ocrStart;
       bubbles=sortReadingOrder(bubbles,this.deps.rtl);
+      if(bubbles.length){const colors=await sampleBalloonColors(data,bubbles).catch(()=>null);abortIfNeeded(signal);
+        if(colors)bubbles=bubbles.map((b,i)=>colors[i]?{...b,bg:colors[i].bg,fg:colors[i].fg}:b);}
       if (bubbles.length === 0){this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return [];}
       const previous=this.deps.getContext?.(img)||[];
       const request=Contract.normalizeRequest({balloons:bubbles.map(b=>({id:b.id,text:Contract.prepareSource(b.text,this.deps.settings.glossary)})),previous,glossary:this.deps.settings.glossary,context:this.deps.settings.storyContext});
@@ -597,8 +641,12 @@
       const identity=Contract.cacheIdentity(description.engine,request),tver=description.engine.version;
       const trStart=performance.now();let response=await cache.get('tr',identity,tver);
       timing.translationCacheHits=response?bubbles.length:0;
-      if(!response){response=await translator.translate(request,signal,description.engine);abortIfNeeded(signal);Contract.validate(response.translations,request,false);
-        const actualIdentity=Contract.cacheIdentity(response.engine,request);await cache.put('tr',actualIdentity,response,response.engine.version);}
+      if(!response){response=await translateProgressively({request,bubbles,translator,cache,expected:description.engine,signal,
+          onPartial:onPartial?(result)=>{abortIfNeeded(signal);if(timing.firstPartialMs==null)timing.firstPartialMs=performance.now()-timing.started;onPartial(result);}:null});
+        abortIfNeeded(signal);
+        // Yalnızca tüm balonlar aynı motorla çevrildiyse tam yanıt tam istek kimliğiyle önbelleğe girer; kısmi sonuç asla tam sayılmaz.
+        if(response.complete){const actualIdentity=Contract.cacheIdentity(response.full.engine,request);await cache.put('tr',actualIdentity,response.full,response.full.engine.version);}
+        response=response.full;}
       for(const warning of response.warnings||[])this.deps.onWarning?.(warning);
       const result=bubbles.map((b,i)=>({...b,tr:response.translations[i],engine:response.engine.id}));
       abortIfNeeded(signal);this.deps.onResult?.(img,result);timing.engine=response.engine;timing.providerMetrics=timing.translationCacheHits?null:response.metrics;
@@ -678,11 +726,15 @@
     }
     function schedule(img, prio) {
       const key = pipeline.keyFor(img);
-      if (completedElements.has(img) || overlay.has(img) || permanentKeys.has(key)) return;
+      // overlay.has yerine completedElements: kısmi çevirisi gösterilmiş ama iptal edilmiş görsel yeniden kuyruğa girebilmeli.
+      if (completedElements.has(img) || permanentKeys.has(key)) return;
       warmup();
       const gen = generation;
       void queue.enqueue(key, prio, async (signal) => {
-        const result = await pipeline.process(img, signal);
+        const result = await pipeline.process(img, signal, (partial) => {
+          if (gen !== generation || signal.aborted) return;
+          for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key&&!completedElements.has(t.img))overlay.render(t.img,partial);
+        });
         if (gen !== generation || signal.aborted) return;
         for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key){overlay.render(t.img,result);completedElements.add(t.img);}
         finished.add(key);
