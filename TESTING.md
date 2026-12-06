@@ -35,7 +35,7 @@ Ayrı geçici profilde gerçek Manifest V3, Tesseract WASM, OPUS, IndexedDB ve m
 - **Ön yükleme:** model hazırken `warmup` ve `warmupOcr` işlemleri hızlı ve hatasız döner.
 - **BÜYÜK HARF, tireli, iki cümleli balon:** testte çizilen `OF COURSE I DID. / WE PROMIS- / ED, REMEMBER?` balonu içerik betiği üzerinden OCR, satır birleştirme, metin düzeltme ve cümle cümle OPUS çevirisinden geçer; iki cümlenin de çevrildiği (“Tabii”, “Söz”) denetlenir. Görsel test sırasında üretilir; telifli görsel kullanılmaz.
 
-Tam koşu geliştirme makinesinde yaklaşık 70 sn sürdü; bunun ~37 sn'si ilk OPUS model yüklemesidir. Linux'ta Playwright sistem bağımlılıkları gerekebilir (`npx playwright install --with-deps chromium`).
+Tam koşu geliştirme makinesinde yaklaşık 70 sn sürdü; ilk OPUS model yüklemesi ~7 sn sürer. Linux'ta Playwright sistem bağımlılıkları gerekebilir (`npx playwright install --with-deps chromium`).
 
 Ollama testi varsayılan kapalıdır. İsteğe bağlı örnek PowerShell:
 

@@ -17,7 +17,7 @@
 - OPUS-MT balonu cümle cümle çevirir; önceden balondaki cümlelerden biri sık sık kayboluyordu. Tarayıcı testindeki sentetik `OF COURSE I DID. / WE PROMIS- / ED, REMEMBER?` balonu uçtan uca “Tabii ki yaptım. Söz vermiştik, hatırladın mı?” olarak çevrildi.
 - Çizim çizgilerinden doğan tek satırlık, düşük güvenli sahte balonlar elenir. Geliştirme sırasında 4 sentetik test sayfasında sahte balon sayısı 9'dan 0'a indi, 16 gerçek balonun 15'i korundu; gerçek manga veri kümesinde ölçülmedi.
 - Görsel kaydırılıp geçildiğinde iptal edilen iş artık çeviri modelini kapatmaz; model yeniden yüklenmez. OCR ile çeviri ayrı sıralarda çalışır ve aynı anda iki (hızlı profilde üç) görsel işlenir.
-- **İlk yükleme maliyeti:** OPUS modeli tarayıcı oturumu başına bir kez yüklenir ve geliştirme makinesinde yaklaşık 36–38 sn sürdü. Yükleme ilk manga görseli görüldüğünde OCR ile paralel başlar. Model hazırken aynı makinede sayfa başına yaklaşık 7 sn (OCR ~3,8 sn + çeviri ~3,5 sn) ölçüldü; süre donanıma ve sayfadaki metin miktarına göre değişir.
+- **İlk yükleme maliyeti:** OPUS modeli tarayıcı oturumu başına bir kez yüklenir ve geliştirme makinesinde yaklaşık 7 sn sürdü (eskiden ~37 sn; model dosyalarının parça parça kopyalanması kaldırıldı). Yükleme ilk manga görseli görüldüğünde OCR ile paralel başlar. Model hazırken aynı makinede sayfa başına yaklaşık 7 sn (OCR ~3,8 sn + çeviri ~3,5 sn) ölçüldü; süre donanıma ve sayfadaki metin miktarına göre değişir.
 
 ## Hızlı başlangıç
 

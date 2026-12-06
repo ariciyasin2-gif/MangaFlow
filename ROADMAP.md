@@ -5,7 +5,7 @@
 - Qwen 1.5B'nin Türkçe anlam hataları için tekrarlanabilir, izinli diyalog veri kümesi ve kör insan değerlendirmesi.
 - Sadece kurulu Ollama modellerini gösteren seçim ve daha açık bağlantı/onay akışı.
 - Model değişimi, aynı görselin birden fazla öğesi ve gezinme için tarayıcı regresyon kapsamını artırma. İptalden sonra modelin yeniden yüklenmemesi ve BÜYÜK HARF çok cümleli balon artık tarayıcı testinde.
-- İlk OPUS model yüklemesini (geliştirme makinesinde ~37 sn) kısaltma veya ilerlemesini kullanıcıya daha açık gösterme.
+- İlk OPUS model yüklemesinin (geliştirme makinesinde ~7 sn) ilerlemesini yüzde olarak gösterme; yüzde göstergesi yavaş okuma yoluna yol açtığı için kaldırıldı. Daha küçük `opus-mt_tiny_eng-tur` modelini ONNX'e dönüştürüp değerlendirme.
 - Gerçek manga siteleri ve uzun süreli oturumlarda bellek/sızıntı ve kaydırma ölçümü.
 
 ## OCR ve yerleştirme
