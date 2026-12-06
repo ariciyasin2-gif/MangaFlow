@@ -27,12 +27,21 @@ export async function browserCapabilities() {
 
 function abortIfCancelled(signal) { if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError'); }
 
+// Do not pass progress_callback to transformers.js. chrome-extension:// responses carry no
+// Content-Length, and with a callback transformers.js reads model files chunk by chunk, reallocating
+// and copying the whole buffer for every 2 MB chunk (quadratic): ~30 s of the former ~38 s OPUS cold
+// start. Without it, response.arrayBuffer() is used; only a coarse loading event is reported.
+function reportLoading(progress, model) { progress?.({ status: 'initiate', file: model }); }
+
 export class OpusTranslator {
   constructor(progress) { this.progress = progress; this.model = null; }
   async describe() { return C.OPUS; }
   async load() {
-    this.model ??= pipeline('translation', C.OPUS.model, { revision: 'ce128ea834a090aca240e4e113e7756e06cc78e0', device: 'wasm', dtype: 'q8', progress_callback: this.progress }).then(async model => {
-      const [j, config] = await Promise.all(['tokenizer-fixed.json', 'tokenizer_config.json'].map(f => fetch(new URL('./vendor/' + f, import.meta.url)).then(r => r.json())));
+    if (this.model) return this.model;
+    reportLoading(this.progress, C.OPUS.model);
+    // The fixed tokenizer is fetched while the ONNX sessions are being created.
+    const tokenizer = Promise.all(['tokenizer-fixed.json', 'tokenizer_config.json'].map(f => fetch(new URL('./vendor/' + f, import.meta.url)).then(r => r.json())));
+    this.model = Promise.all([pipeline('translation', C.OPUS.model, { revision: 'ce128ea834a090aca240e4e113e7756e06cc78e0', device: 'wasm', dtype: 'q8' }), tokenizer]).then(([model, [j, config]]) => {
       model.tokenizer = new MarianTokenizer(j, config);
       return model;
     }).catch(e => { this.model = null; throw e; });
@@ -86,7 +95,8 @@ export class BrowserQwenTranslator {
   async describe() { const caps = await browserCapabilities(); if (!caps.supported) throw Error(caps.reason); return C.QWEN; }
   async load() {
     await this.describe();
-    this.model ??= pipeline('text-generation', C.QWEN.model, { device: 'webgpu', dtype: 'q4f16', progress_callback: this.progress }).catch(e => { this.model = null; webgpuFailure = String(e.message || e); throw Error('WebGPU Qwen yüklenemedi: ' + webgpuFailure); });
+    if (!this.model) reportLoading(this.progress, C.QWEN.model);
+    this.model ??= pipeline('text-generation', C.QWEN.model, { device: 'webgpu', dtype: 'q4f16' }).catch(e => { this.model = null; webgpuFailure = String(e.message || e); throw Error('WebGPU Qwen yüklenemedi: ' + webgpuFailure); });
     return this.model;
   }
   async translate(raw) {
