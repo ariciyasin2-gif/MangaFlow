@@ -1,6 +1,6 @@
 # MangaFlow
 
-İngilizce manga ve webtoon görsellerindeki metni Tesseract OCR ile okuyup Türkçeye çeviren Chrome/Edge Manifest V3 eklentisi. Çeviri yerel OPUS-MT, isteğe bağlı yerel Ollama/Qwen veya deneysel WebGPU/Qwen üzerinden yapılır.
+İngilizce manga ve webtoon görsellerindeki metni Tesseract OCR ile okuyup Türkçeye çeviren Chrome/Edge Manifest V3 eklentisi. Çeviri Chrome'un cihaz üzerindeki yerleşik çevirisi (Chrome 138+), yerel OPUS-MT, isteğe bağlı yerel Ollama/Qwen veya deneysel WebGPU/Qwen üzerinden yapılır.
 
 **Sürüm: 0.3.1-rc1 — geliştirmeye açık sürüm adayı.** Genel çeviri kalitesi ve tüm manga sitelerinde kararlılık garanti edilmez.
 
@@ -58,6 +58,10 @@ npm run assets:install -- --from "/yerel/tam-eklenti-klasoru" --offline
 ```
 
 Bu klasörden yalnızca beklenen varlık yolları okunur; her dosyanın özeti doğrulanır. Qwen için ayrıca `--with-qwen` verin. İlk `npm ci` için npm önbelleği/ağ gereksinimi ayrıdır.
+
+## Chrome yerleşik çeviri modu (varsayılan)
+
+Chrome 138+ masaüstünde tarayıcının yerleşik **Translator API**'si kullanılır (`chrome-translator.js`). Çeviri bu bilgisayarda yapılır; konuşma metni bir çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir ve Chrome indirmeyi yalnızca bir kullanıcı tıklamasıyla başlatır: MangaFlow penceresinde **“Chrome çevirisini hazırla”** düğmesine bir kez tıklayın. Paket hazır olana kadar, API yoksa veya bu cihazda kullanılamıyorsa OPUS-MT otomatik kullanılır ve durum alanında uyarı gösterilir. Chrome hazırken 500 MB'lık OPUS modeli önceden yüklenmez. Çeviri önce içerik betiğinde denenir; sitenin kökeninde paket görünmezse eklenti kökenindeki offscreen belgesinde yapılır. Önbellek kayıtları Chrome sürümüyle ayrılır, OPUS kayıtlarıyla karışmaz. Aynı sözlük/ad/sayı doğrulaması uygulanır; geçmeyen çıktı OPUS-MT ile uyarılı yeniden çevrilir. Gerçek Chrome çeviri kalitesi bu depoda otomatik test edilmedi (test Chromium'unda dil paketi indirilemiyor).
 
 ## Ollama modu
 

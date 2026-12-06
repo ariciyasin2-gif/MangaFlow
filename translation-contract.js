@@ -2,6 +2,10 @@
   "use strict";
   const PROMPT_VERSION = "manga-tr-3";
   const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1-sentences1" });
+  // Chrome's built-in on-device Translator API. The provider appends the browser major version, since the model ships with Chrome.
+  // The offscreen engine (translation-worker) never receives this mode; content.js maps it to OPUS when the API is unusable.
+  const CHROME = Object.freeze({ id: "chrome", model: "chrome-builtin-translator/en-tr", version: "chrome-translator-v1" });
+  const MODES = Object.freeze(["chrome", "opus", "ollama", "webgpu"]);
   const QWEN = Object.freeze({ id: "webgpu", model: "onnx-community/Qwen2.5-0.5B-Instruct", version: "22942cb7d7ba4cc81bb4673549ca4d4614469b5e-q4f16" });
   function glossary(raw) {
     const entries = typeof raw === "string" ? raw.split(/\r?\n/).filter(Boolean).map(line => { const i = line.indexOf("="); return i < 0 ? [line.trim(), line.trim()] : [line.slice(0, i).trim(), line.slice(i + 1).trim()]; }) : Object.entries(raw || {});
@@ -10,7 +14,7 @@
     return out;
   }
   function options(raw = {}) {
-    const mode = ["opus", "ollama", "webgpu"].includes(raw.translationMode) ? raw.translationMode : "opus";
+    const mode = MODES.includes(raw.translationMode) ? raw.translationMode : "opus";
     const endpoint = new URL(raw.ollamaEndpoint || "http://127.0.0.1:11434");
     if (endpoint.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== "/") throw Error("Ollama adresi yalnızca yerel bilgisayarın HTTP kök adresi olabilir.");
     const model = raw.ollamaModel || "qwen2.5:1.5b";
@@ -107,7 +111,7 @@
     const r = normalizeRequest(request);
     return JSON.stringify({ engine: { id: engine.id, model: engine.model, version: engine.version }, prompt: PROMPT_VERSION, glossary: Object.entries(protectedGlossary(r)).sort(([a], [b]) => a.localeCompare(b)), context: r.context, previous: r.previous, balloons: r.balloons });
   }
-  const api = { PROMPT_VERSION, OPUS, QWEN, glossary, options, normalizeRequest, protectedGlossary, terms, messages, schema, validate, cacheIdentity, prepareSource, splitSentences };
+  const api = { PROMPT_VERSION, OPUS, QWEN, CHROME, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, messages, schema, validate, cacheIdentity, prepareSource, splitSentences };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

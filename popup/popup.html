@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>MangaFlow</title>
     <script src="../translation-contract.js"></script>
+    <script src="../chrome-translator.js"></script>
     <script type="module" crossorigin src="../popup.js"></script>
     <link rel="stylesheet" crossorigin href="../assets/popup.css">
   </head>
@@ -23,11 +24,14 @@
 
       <label class="col">Çeviri motoru
         <select id="translationMode">
+          <option value="chrome">Hızlı ve kaliteli — Chrome yerleşik çeviri (Chrome 138+)</option>
           <option value="opus">Hızlı — OPUS-MT (tarayıcı)</option>
           <option value="ollama" disabled>Kaliteli — Ollama / Qwen (bağlantı kapalı)</option>
           <option value="webgpu" disabled>Deneysel — Qwen / WebGPU (kontrol ediliyor)</option>
         </select>
       </label>
+      <button id="prepareChrome">Chrome çevirisini hazırla</button>
+      <p id="chromeNote" class="note" aria-live="polite">Chrome yerleşik çeviri kontrol ediliyor. Çeviri bu bilgisayarda yapılır; konuşma metni çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir.</p>
       <p id="capabilityNote" class="note" aria-live="polite">Deneysel modun cihaz uygunluğu kontrol ediliyor. “Kaliteli” mod adı bir kalite garantisi değildir.</p>
       <label class="row"><input type="checkbox" id="allowOpusFallback" /> Seçilen motor hata verirse OPUS-MT'ye dönüşe izin ver</label>
       <details><summary>Ollama / Qwen ayarları</summary>

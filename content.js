@@ -6,7 +6,7 @@
     fontScale: 1,
     profile: "balanced",
     readingDirection: "ltr",
-    translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
+    translationMode:'chrome',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
     debugMock: false
   };
   const KEY = "mangaflow.settings";
@@ -251,9 +251,28 @@
   async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
   class RealOcr {id='Tesseract.js 6 / İngilizce';version='tess6-eng-v3';async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData},signal);abortIfNeeded(signal);return r;}}
   const Contract=globalThis.MangaFlowTranslation;
-  class RealTranslator {constructor(settings){this.settings=settings;this.id={opus:'Hızlı: OPUS-MT',ollama:'Kaliteli: Ollama / Qwen',webgpu:'Deneysel: WebGPU / Qwen'}[settings.translationMode];this.version='router-v3';}
-    async describe(signal){return engine('describe',{options:this.settings},signal);}
-    async translate(request,signal,expected){return engine('translate',{request,options:this.settings,expected},signal);}}
+  // Offscreen motoru 'chrome' modunu tanımaz: Chrome yerleşik çeviri kullanılamadığında OPUS-MT seçeneğiyle çağrılır.
+  function engineOptions(settings){return settings.translationMode==='chrome'?{...settings,translationMode:'opus'}:settings;}
+  class RealTranslator {constructor(settings,chromeApi=globalThis.MangaFlowChrome){this.settings=settings;this.id={chrome:'Hızlı ve kaliteli: Chrome yerleşik çeviri',opus:'Hızlı: OPUS-MT',ollama:'Kaliteli: Ollama / Qwen',webgpu:'Deneysel: WebGPU / Qwen'}[settings.translationMode];this.version='router-v4';
+      this.chromeApi=chromeApi;this.local=settings.translationMode==='chrome'&&chromeApi?new chromeApi.ChromeBuiltinTranslator(globalThis):null;}
+    /** Chrome çevirisinin nerede kullanılabildiği: önce içerik betiği (mesaj gidiş-dönüşü yok), sonra eklenti kökenindeki offscreen belgesi. */
+    async chromeStatus(){if(this.settings.translationMode!=='chrome')return {state:'off'};if(!this.local)return {state:'unsupported'};
+      const state=await this.local.availability();if(state==='available')return {state,where:'local'};
+      const remote=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'availability'}).catch(()=>null);
+      if(remote?.ok&&remote.result==='available')return {state:'available',where:'offscreen'};
+      return {state:state==='unsupported'&&remote?.ok?remote.result:state};}
+    async describe(signal){const options=engineOptions(this.settings);if(this.settings.translationMode!=='chrome')return engine('describe',{options},signal);
+      const status=await this.chromeStatus();if(signal)abortIfNeeded(signal);this.where=status.where;
+      if(status.state==='available')return {engine:this.chromeApi.engineInfo(),warnings:[]};
+      const d=await engine('describe',{options},signal);return {...d,warnings:[this.chromeApi?.fallbackMessage(status.state)||'Chrome yerleşik çeviri bu tarayıcıda yok; OPUS-MT kullanıldı.',...(d.warnings||[])]};}
+    async translate(request,signal,expected){const options=engineOptions(this.settings);
+      if(expected?.id!=='chrome')return engine('translate',{request,options,expected},signal);
+      try{if(this.where==='offscreen'){const r=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'translate',request});if(signal)abortIfNeeded(signal);if(!r?.ok)throw Error(r?.error||'Chrome çevirisi yanıt vermedi');return r.result;}
+        return await this.local.translate(request,signal);}
+      catch(e){if(signal?.aborted)throw e;const r=await engine('translate',{request,options},signal);return {...r,warnings:[...(r.warnings||[]),'Chrome yerleşik çeviri bu görselde başarısız oldu; OPUS-MT kullanıldı. '+(e.message||e)]};}}
+    /** Chrome çevirisi hazırsa 500 MB'lık OPUS modeli önceden yüklenmez. */
+    async warmup(){const status=await this.chromeStatus();if(status.state==='available'){try{if(status.where==='local')await this.local.create();return 'chrome';}catch{}}
+      await engine('warmup',{options:engineOptions(this.settings)});return 'opus';}}
   class ImageWatcher {
     constructor(opts) {
       this.opts = opts;
@@ -629,7 +648,7 @@
       if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
         generation++;queue.cancelAll({includeRunning:true});
         ocr = new RealOcr();
-        translator = new RealTranslator(settings);
+        translator.local?.destroy();translator = new RealTranslator(settings);
         warmed = false;
         pipeline = new Pipeline({ ocr, translator, cache, rtl: settings.readingDirection === "rtl", onTiming, settings, getContext:contextFor, onResult, onWarning });
         pageContext=new WeakMap();warnings.length=0;
@@ -648,7 +667,7 @@
     function warmup() {
       if (warmed) return;
       warmed = true;
-      void engine('warmup', { options: settings }).catch(() => { warmed = false; });
+      void translator.warmup().catch(() => { warmed = false; });
     }
     function schedule(img, prio) {
       const key = pipeline.keyFor(img);
@@ -773,7 +792,7 @@
       watcher.stop();
       queue.cancelAll({ includeRunning: true });
       clearInterval(feeder);clearInterval(stateTimer);
-      overlay.destroy();
+      overlay.destroy();translator.local?.destroy();
       void cache.close();
       delete window.__mangaflow;
     }

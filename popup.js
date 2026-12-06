@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS = {
   showOriginal: false,
   fontScale: 1,
   profile: "balanced",
-  readingDirection:'ltr',translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
+  readingDirection:'ltr',translationMode:'chrome',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
   debugMock: false
 };
 const KEY = "mangaflow.settings";
@@ -139,7 +139,17 @@ function renderTranslationSettings(s){
  ollamaOption.textContent=s.ollamaEnabled?'Kaliteli — Ollama / Qwen':'Kaliteli — Ollama / Qwen (bağlantı kapalı)';
  $('translationMode').querySelector('[value="webgpu"]').disabled=!capabilities?.supported;
  $('testOllama').disabled=!s.ollamaEnabled;
+ const usable=!['unsupported','unavailable'].includes(chromeState);
+ $('translationMode').querySelector('[value="chrome"]').disabled=!usable&&s.translationMode!=='chrome';
+ $('prepareChrome').disabled=!usable||preparing;$('prepareChrome').hidden=chromeState==='available'&&s.translationMode==='chrome';
 }
+// Chrome yerleşik çeviri: dil paketi indirmesini Chrome yalnızca kullanıcı tıklamasıyla başlatır; bu yüzden düğme açılır penceredir.
+const chromeTranslator=globalThis.MangaFlowChrome?new globalThis.MangaFlowChrome.ChromeBuiltinTranslator(globalThis):null;let chromeState='checking',preparing=false;
+const CHROME_NOTES={unsupported:'Bu tarayıcıda Chrome yerleşik çeviri (Translator API) yok. Chrome 138 veya daha yeni masaüstü Chrome gerekir; OPUS-MT kullanılır.',unavailable:'Chrome bu cihazda İngilizce→Türkçe yerleşik çeviriyi sunmuyor; OPUS-MT kullanılır.',downloadable:'Türkçe dil paketi henüz indirilmedi. “Chrome çevirisini hazırla” düğmesine tıklayın; indirme bitene kadar OPUS-MT kullanılır.',downloading:'Chrome Türkçe dil paketini indiriyor; bitene kadar OPUS-MT kullanılır.',available:'Chrome yerleşik çeviri hazır. Çeviri bu bilgisayarda yapılır; konuşma metni çeviri sunucusuna gönderilmez.'};
+async function updateChromeStatus(){chromeState=chromeTranslator?await chromeTranslator.availability():'unsupported';if(!preparing)$('chromeNote').textContent=CHROME_NOTES[chromeState]||CHROME_NOTES.unavailable;renderTranslationSettings(await loadSettings());return chromeState;}
+async function prepareChrome(){if(!chromeTranslator||preparing)return;preparing=true;$('prepareChrome').disabled=true;$('chromeNote').textContent='Chrome dil paketini hazırlıyor… İndirme sürerken bu pencereyi açık tutun.';
+ try{const sample=await chromeTranslator.prepare(p=>{$('chromeNote').textContent='Türkçe dil paketi indiriliyor: %'+Math.round(Math.min(1,p)*100);});preparing=false;await change({translationMode:'chrome'});await updateChromeStatus();$('chromeNote').textContent='Chrome yerleşik çeviri hazır ve seçildi. Deneme: “Hello, my friend!” → “'+sample+'”. Yeni görseller bununla çevrilir.';}
+ catch(e){preparing=false;await updateChromeStatus().catch(()=>{});$('chromeNote').textContent='Chrome çevirisi hazırlanamadı: '+(e.message||e)+' OPUS-MT kullanılmaya devam eder.';}}
 async function updateCapabilities(){try{const r=await chrome.runtime.sendMessage({type:'engine',op:'capabilities'});capabilities=r.ok?r.result:{supported:false,reason:r.error};}catch(e){capabilities={supported:false,reason:e.message};}
  $('capabilityNote').textContent=capabilities.reason+(capabilities.supported?' Bu sürümün gerçek manga testinde Qwen çıktısı doğrulanamadı; çalışan sürüm olarak sunulmaz.':'');$('translationMode').querySelector('[value="webgpu"]').textContent=capabilities.supported?'Deneysel — Qwen (son çeviri testi başarısız)':'Deneysel — bu cihazda kullanılamıyor';renderTranslationSettings(await loadSettings());}
 async function init() {
@@ -168,9 +178,10 @@ async function init() {
   for(const id of ['ollamaEndpoint','ollamaModel'])$(id).addEventListener('change',async()=>{await change({[id]:$(id).value,ollamaEnabled:false,translationMode:'opus'});$('ollamaNote').textContent='Ayar değişti. Bağlantıyı yeniden etkinleştirin.';});
   $('testOllama').addEventListener('click',async()=>{try{const r=await chrome.runtime.sendMessage({type:'ollamaProbe'});$('ollamaNote').textContent=r.ok?'Ollama hazır: '+r.result.model+' / '+r.result.version.slice(0,12):r.error;}catch(e){$('ollamaNote').textContent=e.message;}});
   $('saveTranslationContext').addEventListener('click',()=>void change({glossary:$('glossary').value,storyContext:$('storyContext').value}));
-  renderTranslationSettings(await loadSettings());void updateCapabilities();
+  $('prepareChrome').addEventListener('click',()=>void prepareChrome());
+  renderTranslationSettings(await loadSettings());void updateCapabilities();void updateChromeStatus().catch(()=>{});
   await refresh();
-  timer = window.setInterval(() => void refresh(), 1e3);
+  let ticks=0;timer = window.setInterval(() => {void refresh();if(++ticks%3===0&&chromeState==='downloading'&&!preparing)void updateChromeStatus().catch(()=>{});}, 1e3);
   window.addEventListener("unload", () => timer && clearInterval(timer));
 }
 void init().catch(e=>{$('permNote').hidden=false;$('permNote').textContent=e.message;});
