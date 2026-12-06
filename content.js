@@ -6,6 +6,7 @@
     fontScale: 1,
     profile: "balanced",
     readingDirection: "ltr",
+    ocrEngine: "paddle",
     translationMode:'chrome',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
     debugMock: false
   };
@@ -17,6 +18,7 @@
     s.autoTranslate = !!s.autoTranslate;
     s.showOriginal = !!s.showOriginal;
     s.debugMock = !!s.debugMock;
+    if (s.ocrEngine !== "paddle" && s.ocrEngine !== "tesseract") s.ocrEngine = DEFAULT_SETTINGS.ocrEngine;
     return {...s,...globalThis.MangaFlowTranslation.options(s)};
   }
   async function loadSettings() {
@@ -249,7 +251,8 @@
     }
   }
   async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
-  class RealOcr {id='Tesseract.js 6 / İngilizce';version='tess6-eng-v3';async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData},signal);abortIfNeeded(signal);return r;}}
+  // OCR önbelleği motor başına ayrı sürüm taşır; motor değişince eski sonuçlar kullanılmaz.
+  class RealOcr {constructor(kind='paddle'){this.kind=kind==='tesseract'?'tesseract':'paddle';this.id=this.kind==='paddle'?'PP-OCR (PaddleOCR) / İngilizce':'Tesseract.js 6 / İngilizce';this.version=this.kind==='paddle'?'ppocr-v6tdet-en5rec-v1':'tess6-eng-v3';}async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData,ocrEngine:this.kind},signal);abortIfNeeded(signal);return r;}}
   const Contract=globalThis.MangaFlowTranslation;
   // Offscreen motoru 'chrome' modunu tanımaz: Chrome yerleşik çeviri kullanılamadığında OPUS-MT seçeneğiyle çağrılır.
   function engineOptions(settings){return settings.translationMode==='chrome'?{...settings,translationMode:'opus'}:settings;}
@@ -607,7 +610,7 @@
     let settings = { ...DEFAULT_SETTINGS };
     const cache = new Cache();
     const overlay = new OverlayRenderer();
-    let ocr = new RealOcr();
+    let ocr = new RealOcr(settings.ocrEngine);
     let translator = new RealTranslator(settings);
     let pageContext=new WeakMap();let lastEngine='Henüz çeviri yapılmadı';const warnings=[];
     function contextFor(img){return [...document.images].filter(i=>i!==img&&(i.compareDocumentPosition(img)&Node.DOCUMENT_POSITION_FOLLOWING)&&pageContext.has(i)).slice(-3).flatMap(i=>pageContext.get(i)).slice(-12);}
@@ -638,16 +641,16 @@
     function applySettings(next) {
       const prevTranslation=JSON.stringify(Contract.options(settings));
       const prevMock = settings.debugMock;
-      const prevDirection=settings.readingDirection;
+      const prevDirection=settings.readingDirection;const prevOcr=settings.ocrEngine;
       const wasAuto=settings.autoTranslate;settings = sanitizeSettings(next);
       if(wasAuto&&!settings.autoTranslate){manualRun=false;generation++;queue.cancelAll({includeRunning:true});}
       if(!wasAuto&&settings.autoTranslate){for(const t of watcher.tracked())if(t.priority!==null)schedule(t.img,t.priority);}
       queue.setConcurrency(concurrencyFor(settings.profile));
       overlay.setShowOriginal(settings.showOriginal);
       overlay.setFontScale(settings.fontScale);
-      if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
+      if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || settings.ocrEngine!==prevOcr || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
         generation++;queue.cancelAll({includeRunning:true});
-        ocr = new RealOcr();
+        ocr = new RealOcr(settings.ocrEngine);
         translator.local?.destroy();translator = new RealTranslator(settings);
         warmed = false;
         pipeline = new Pipeline({ ocr, translator, cache, rtl: settings.readingDirection === "rtl", onTiming, settings, getContext:contextFor, onResult, onWarning });
