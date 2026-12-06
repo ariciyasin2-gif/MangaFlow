@@ -345,7 +345,8 @@
         }
         return;
       }
-      const onLoad=()=>{this.drop(img);this.consider(img);};img.addEventListener('load',onLoad);
+      // Bazı okuyucular (webtoons) geri kaydırmada src'yi aynı değerle yeniden atar ve 'load' tekrar tetiklenir: adres değişmediyse görsel aynıdır, kutular silinmez.
+      const onLoad=()=>{const st=this.states.get(img);if(st&&st.src===(img.currentSrc||img.src))return;this.drop(img);this.consider(img);};img.addEventListener('load',onLoad);
       this.states.set(img, { onLoad, visible: false, near: false, prio: null, src: img.currentSrc || img.src });
       this.ioVisible?.observe(img);
       this.ioNear?.observe(img);
