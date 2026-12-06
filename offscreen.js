@@ -20,7 +20,7 @@ if(m.op==='state'){reply({ok:true,result:state});return false;}
 if(m.op==='capabilities'&&webgpuDisabledReason){reply({ok:true,result:{supported:false,reason:webgpuDisabledReason}});return false;}
 if(m.op==='cancel'){jobs.get(m.requestId)?.abort();reply({ok:true});return false;}
 if(!['ocr','warmupOcr','warmup','translate','describe','capabilities'].includes(m.op)){reply({ok:false,error:'Bilinmeyen motor işlemi'});return false;}
-if(waiting>=8){reply({ok:false,error:'Motor kuyruğu dolu; daha sonra yeniden deneyin'});return false;}
+if(waiting>=8){reply({ok:false,busy:true,error:'Motor kuyruğu dolu; daha sonra yeniden deneyin'});return false;}
 const controller=new AbortController(),signal=controller.signal,id=m.requestId||crypto.randomUUID();jobs.set(id,controller);waiting++;const lane=m.op==='ocr'||m.op==='warmupOcr'?'ocr':'tr';
 lanes[lane]=lanes[lane].catch(()=>{}).then(async()=>{let abort,deadline,timedOut=false,job=0;try{if(signal.aborted)throw new DOMException('İptal edildi','AbortError');if(lane==='tr')activeId=id;
 abort=()=>{if(lane==='ocr'){if(timedOut)(paddle(m)?cancelPaddle:cancelOcr)();}else cancelTranslation(id,timedOut,job);state='İşlem iptal edildi';};signal.addEventListener('abort',abort,{once:true});

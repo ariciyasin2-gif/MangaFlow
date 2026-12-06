@@ -250,7 +250,8 @@
       this.dbp = void 0;
     }
   }
-  async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
+  // Motor kuyruğu dolu (busy) geçicidir (ör. birden çok sekme): kalıcı hata sayılmaz, yeniden denenir.
+  async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw r?.busy?new Error(r.error):new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
   // OCR önbelleği motor başına ayrı sürüm taşır; motor değişince eski sonuçlar kullanılmaz.
   class RealOcr {constructor(kind='paddle'){this.kind=kind==='tesseract'?'tesseract':'paddle';this.id=this.kind==='paddle'?'PP-OCR (PaddleOCR) / İngilizce':'Tesseract.js 6 / İngilizce';this.version=this.kind==='paddle'?'ppocr-v6tdet-en5rec-v2':'tess6-eng-v3';}async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData,ocrEngine:this.kind},signal);abortIfNeeded(signal);return r;}}
   const Contract=globalThis.MangaFlowTranslation;
