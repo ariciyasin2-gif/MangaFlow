@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
   const PROMPT_VERSION = "manga-tr-3";
-  const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1" });
+  const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1-sentences1" });
   const QWEN = Object.freeze({ id: "webgpu", model: "onnx-community/Qwen2.5-0.5B-Instruct", version: "22942cb7d7ba4cc81bb4673549ca4d4614469b5e-q4f16" });
   function glossary(raw) {
     const entries = typeof raw === "string" ? raw.split(/\r?\n/).filter(Boolean).map(line => { const i = line.indexOf("="); return i < 0 ? [line.trim(), line.trim()] : [line.slice(0, i).trim(), line.slice(i + 1).trim()]; }) : Object.entries(raw || {});
@@ -68,11 +68,45 @@
       return text;
     });
   }
+  // Ends a sentence unless it is an ellipsis ("..." usually continues the same thought in manga).
+  function splitSentences(text) {
+    const out = []; let start = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (!".!?".includes(text[i])) continue;
+      let j = i; while (j < text.length && ".!?".includes(text[j])) j++;
+      const run = text.slice(i, j); let k = j;
+      while (k < text.length && "\"')]".includes(text[k])) k++;
+      if (!run.includes("..") && (k === text.length || /\s/.test(text[k]))) { out.push(text.slice(start, k).trim()); start = k; }
+      i = j - 1;
+    }
+    if (text.slice(start).trim()) out.push(text.slice(start).trim());
+    // Fragments without real words ("!", "?!") stay with the previous sentence.
+    return out.filter(Boolean).reduce((acc, s) => { if (acc.length && (s.match(/\p{L}/gu) || []).length < 2) acc[acc.length - 1] += " " + s; else acc.push(s); return acc; }, []);
+  }
+  // Manga lettering is ALL CAPS and OCR adds artefacts; translation models handle normal sentence case far better.
+  function prepareSource(raw, dictionary = {}) {
+    let t = String(raw || "").replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"').replace(/…/g, "...");
+    t = t.replace(/(\p{L})-\s+(\p{L})/gu, "$1$2");                  // word split across lines: "SOME- THING"
+    t = t.replace(/(^|\s)[|¦](?=\s|'|$)/g, "$1I").replace(/(?<=\p{Lu})[|¦](?=\p{Lu})/gu, "I");
+    t = t.replace(/(?<=\p{Lu})0(?!\p{N})|(?<!\p{N})0(?=\p{Lu})/gu, "O");
+    t = t.replace(/[~_=*#<>{}[\]^`\\|¦©®«»]+/g, " ");
+    t = t.replace(/\.\s*\.(?:\s*\.)+/g, "...").replace(/\s+([,.!?;:])/g, "$1").replace(/\s+/g, " ").trim();
+    const letters = (t.match(/\p{L}/gu) || []).length, upper = (t.match(/\p{Lu}/gu) || []).length;
+    if (letters >= 3 && upper / letters > 0.7) {
+      t = t.toLocaleLowerCase("en").replace(/(?<![\p{L}\p{N}'])[il](?![\p{L}\p{N}])/gu, "I");   // "i", "i'm", OCR "l" for "I"
+      t = splitSentences(t).map(s => s.replace(/^([^\p{L}]*)(\p{L})/u, (_, p, c) => p + c.toLocaleUpperCase("en"))).join(" ");
+      for (const source of Object.keys(dictionary)) {
+        const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        t = t.replace(new RegExp("(?<![\\p{L}\\p{N}])" + escaped + "(?![\\p{L}\\p{N}])", "giu"), source);
+      }
+    }
+    return t;
+  }
   function cacheIdentity(engine, request) {
     const r = normalizeRequest(request);
     return JSON.stringify({ engine: { id: engine.id, model: engine.model, version: engine.version }, prompt: PROMPT_VERSION, glossary: Object.entries(protectedGlossary(r)).sort(([a], [b]) => a.localeCompare(b)), context: r.context, previous: r.previous, balloons: r.balloons });
   }
-  const api = { PROMPT_VERSION, OPUS, QWEN, glossary, options, normalizeRequest, protectedGlossary, terms, messages, schema, validate, cacheIdentity };
+  const api = { PROMPT_VERSION, OPUS, QWEN, glossary, options, normalizeRequest, protectedGlossary, terms, messages, schema, validate, cacheIdentity, prepareSource, splitSentences };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

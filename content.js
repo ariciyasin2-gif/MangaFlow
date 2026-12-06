@@ -23,8 +23,9 @@
     const r = await chrome.storage.local.get(KEY);
     return sanitizeSettings(r[KEY]);
   }
+  // OCR ve çeviri motor tarafında ayrı şeritlerde çalışır; 2 görev, bir görselin OCR'ını öncekinin çevirisiyle örtüştürür.
   function concurrencyFor(profile) {
-    return profile === "fast" ? 2 : 1;
+    return profile === "fast" ? 3 : 2;
   }
   class PermanentError extends Error {
     constructor(message) {
@@ -248,7 +249,7 @@
     }
   }
   async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
-  class RealOcr {id='Tesseract.js 6 / İngilizce';version='tess6-eng-v2';async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData},signal);abortIfNeeded(signal);return r;}}
+  class RealOcr {id='Tesseract.js 6 / İngilizce';version='tess6-eng-v3';async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData},signal);abortIfNeeded(signal);return r;}}
   const Contract=globalThis.MangaFlowTranslation;
   class RealTranslator {constructor(settings){this.settings=settings;this.id={opus:'Hızlı: OPUS-MT',ollama:'Kaliteli: Ollama / Qwen',webgpu:'Deneysel: WebGPU / Qwen'}[settings.translationMode];this.version='router-v3';}
     async describe(signal){return engine('describe',{options:this.settings},signal);}
@@ -410,9 +411,26 @@
       if (ra !== rb) this.p[ra] = rb;
     }
   }
+  /** Çizimden gelen "|/=~" gibi gürültü satırlarını eler; harf oranı düşük satır metin değildir. */
+  function looksLikeText(t) {
+    const chars = t.replace(/\s/g, "").replace(/[.,!?'"…\-]/g, "");
+    const letters = (t.match(/\p{L}/gu) ?? []).length;
+    return letters > 0 && letters / Math.max(1, chars.length) >= 0.6;
+  }
+  /** Balon satırlarını birleştirir; satır sonunda tireyle bölünen kelimeyi ("SOME-" + "THING") geri birleştirir. */
+  function joinLines(lines) {
+    let out = "";
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (/\p{L}-$/u.test(out) && /^\p{L}/u.test(line) && !/(^|\s)\p{L}-$/u.test(out)) out = out.slice(0, -1) + line;
+      else out = out ? out + " " + line : line;
+    }
+    return out.replace(/\s+/g, " ").trim();
+  }
   function groupLines(lines, opts = {}) {
-    const { minConfidence = 45, minLineConfidence = 30, minLetters = 2, gapFactor = 0.9, overlapRatio = 0.25 } = opts;
-    const ls = lines.filter((l) => l.text.trim().length > 0 && l.confidence >= minLineConfidence && l.box.w > 0 && l.box.h > 0);
+    const { minConfidence = 45, minLineConfidence = 30, minLetters = 2, gapFactor = 0.9, overlapRatio = 0.25, singleLineConfidence = 70 } = opts;
+    const ls = lines.filter((l) => l.text.trim().length > 0 && l.confidence >= minLineConfidence && l.box.w > 0 && l.box.h > 0 && looksLikeText(l.text));
     const uf = new UnionFind(ls.length);
     for (let i = 0; i < ls.length; i++) {
       for (let j = i + 1; j < ls.length; j++) {
@@ -443,10 +461,13 @@
         chars += n;
         weighted += l.confidence * n;
       }
-      const text = group.map((l) => l.text.trim()).join(" ").replace(/\s+/g, " ").trim();
+      const text = joinLines(group.map((l) => l.text));
       const confidence = weighted / chars;
       const letters = (text.match(/\p{L}/gu) ?? []).length;
       if (confidence < minConfidence || letters < minLetters) continue;
+      // Çizim çizgileri tek satırlık, düşük güvenli "ES", "NNN", "CaN A |" gibi sahte balonlar üretir.
+      const words = (text.match(/\p{L}{3,}/gu) ?? []).length;
+      if (group.length === 1 && confidence < singleLineConfidence && words < 2) continue;
       out.push({ box, text, confidence, lineCount: group.length });
     }
     return sortReadingOrder(out, opts.rtl);
@@ -546,7 +567,7 @@
       bubbles=sortReadingOrder(bubbles,this.deps.rtl);
       if (bubbles.length === 0){this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return [];}
       const previous=this.deps.getContext?.(img)||[];
-      const request=Contract.normalizeRequest({balloons:bubbles.map(b=>({id:b.id,text:b.text})),previous,glossary:this.deps.settings.glossary,context:this.deps.settings.storyContext});
+      const request=Contract.normalizeRequest({balloons:bubbles.map(b=>({id:b.id,text:Contract.prepareSource(b.text,this.deps.settings.glossary)})),previous,glossary:this.deps.settings.glossary,context:this.deps.settings.storyContext});
       const description=await translator.describe(signal);abortIfNeeded(signal);
       for(const warning of description.warnings)this.deps.onWarning?.(warning);
       const identity=Contract.cacheIdentity(description.engine,request),tver=description.engine.version;
@@ -609,6 +630,7 @@
         generation++;queue.cancelAll({includeRunning:true});
         ocr = new RealOcr();
         translator = new RealTranslator(settings);
+        warmed = false;
         pipeline = new Pipeline({ ocr, translator, cache, rtl: settings.readingDirection === "rtl", onTiming, settings, getContext:contextFor, onResult, onWarning });
         pageContext=new WeakMap();warnings.length=0;
         completedElements=new WeakSet();
@@ -621,9 +643,17 @@
         for (const t of watcher.tracked()) if (t.priority !== null && settings.autoTranslate) schedule(t.img, t.priority);
       }
     }
+    let warmed = false;
+    /** İlk görselde çeviri modelini OCR ile paralel yükler; aksi halde model ancak ilk OCR bitince yüklenmeye başlar. */
+    function warmup() {
+      if (warmed) return;
+      warmed = true;
+      void engine('warmup', { options: settings }).catch(() => { warmed = false; });
+    }
     function schedule(img, prio) {
       const key = pipeline.keyFor(img);
       if (completedElements.has(img) || overlay.has(img) || permanentKeys.has(key)) return;
+      warmup();
       const gen = generation;
       void queue.enqueue(key, prio, async (signal) => {
         const result = await pipeline.process(img, signal);

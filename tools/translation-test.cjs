@@ -13,5 +13,17 @@ await test('Ollama kapalıyken hiçbir HTTP çağrısı yapılmaz',async()=>{con
 await test('Varsayılan fetch global alıcıyı korur (Chrome Illegal invocation regresyonu)',async()=>{const original=globalThis.fetch;try{globalThis.fetch=function(){assert.equal(this,globalThis);return Promise.resolve(Response.json({models:[{name:'qwen2.5:1.5b',digest:'a'.repeat(64)}]}));};const client=new OllamaClient();const engine=await client.describe({ollamaEnabled:true});assert.equal(engine.model,'qwen2.5:1.5b');}finally{globalThis.fetch=original;}});
 await test('Ollama yoksa anlaşılır hata, 403 ise dar CORS yönlendirmesi',async()=>{const o={ollamaEnabled:true};await assert.rejects(()=>new OllamaClient(async()=>{throw Error('ECONNREFUSED');}).describe(o),/Ollama bağlantısı/);await assert.rejects(()=>new OllamaClient(async()=>new Response('',{status:403})).describe(o),/OLLAMA_ORIGINS/);});
 await test('Ollama JSON sözleşmesi ve model özeti kontrolü (protokol testi)',async()=>{const digest='a'.repeat(64),o={ollamaEnabled:true};let sent;const client=new OllamaClient(async(url,init)=>{if(url.endsWith('/api/tags'))return Response.json({models:[{name:'qwen2.5:1.5b',digest}]});sent=JSON.parse(init.body);return Response.json({done:true,message:{content:JSON.stringify({translations:[{id:'a',text:'Jinwoo, arkamda kal! 3 dakikamız var.'},{id:'b',text:'gölge ordusu korunacak.'}]})},load_duration:1000000});});const engine=await client.describe(o);assert.equal(engine.version,digest);const r=await client.translate(request,o,undefined,engine);assert.equal(r.translations.length,2);assert.equal(sent.stream,false);assert.equal(sent.format.additionalProperties,false);assert.equal(sent.options.temperature,0);await assert.rejects(()=>client.translate(request,o,undefined,{version:'b'.repeat(64)}),/sürümü değişti/);});
+await test('BÜYÜK HARF manga metni cümle düzenine çevrilir, OCR artıkları temizlenir',()=>{
+assert.equal(C.prepareSource('HEY, ARE YOU OKAY? YOU LOOK PALE.'),'Hey, are you okay? You look pale.');
+assert.equal(C.prepareSource("| CAN'T BELIEVE l CAME BACK. G0 AWAY ~"),"I can't believe I came back. Go away");
+assert.equal(C.prepareSource('THAT IS IMPOSSIBLE . . . NOBODY SURVIVED'),'That is impossible... nobody survived');
+assert.equal(C.prepareSource('A LITTLE TIRED FROM THE TRAIN- ING.'),'A little tired from the training.');
+assert.equal(C.prepareSource('STAY BEHIND ME, JINWOO!',{Jinwoo:'Jinwoo'}),'Stay behind me, Jinwoo!');
+assert.equal(C.prepareSource('Normal text, Bob. OK?'),'Normal text, Bob. OK?');});
+await test('Balon cümlelere ayrılır; üç nokta cümleyi bölmez',()=>{
+assert.deepEqual([...C.splitSentences('Hey, are you okay? You look pale.')],['Hey, are you okay?','You look pale.']);
+assert.deepEqual([...C.splitSentences('Wait... is that blood?! No way!')],['Wait... is that blood?!','No way!']);
+assert.deepEqual([...C.splitSentences('"Stop!" he said')],['"Stop!"','he said']);
+assert.deepEqual([...C.splitSentences('What? !')],['What? !']);});
 fs.writeFileSync(path.join(__dirname,'translation-results.json'),JSON.stringify(tests,null,2));console.log('NOT: Protokol yanıtları gerçek Qwen kalite testi değildir.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
