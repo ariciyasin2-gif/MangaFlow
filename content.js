@@ -292,7 +292,9 @@
     start() {
       if (this.ioVisible) return;
       this.ioVisible = new IntersectionObserver((es) => this.onIo(es, "visible"), { rootMargin: "0px" });
-      this.ioNear = new IntersectionObserver((es) => this.onIo(es, "near"), { rootMargin: "100% 0px 300% 0px" });
+      // Webtoon önden yükleme: aşağıda 5 ekran boyu. Üst sınır bilinçli olarak 1 ekran: geçilen görselin işini sürdürmek
+      // (200% denendi) sıradaki görünür görseli geciktirdi; kısmi çeviri ve OCR önbelleği iptalde korunur.
+      this.ioNear = new IntersectionObserver((es) => this.onIo(es, "near"), { rootMargin: "100% 0px 500% 0px" });
       this.mo = new MutationObserver((muts) => {
         for (const m of muts) {
           if (m.type === "attributes") {
