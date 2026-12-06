@@ -28,7 +28,7 @@
 2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaFlow`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
 3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
 4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
-5. Yapboz simgesinden MangaFlow'u sabitleyin. Menüden bir kez **Chrome çevirisini hazırla**'ya tıklayın (Chrome 138+; yoksa eklenti OPUS-MT ile çalışır).
+5. Yapboz simgesinden MangaFlow'u sabitleyin. Varsayılan çeviri motoru **OPUS-MT**'dir (konuşma diline daha uygun). Belleği az olan bilgisayarlarda menüden **Chrome çevirisini hazırla** ile daha hafif Chrome çevirisine geçebilirsiniz (Chrome 138+).
 6. Bir manga/webtoon bölümünde MangaFlow → **Bu sayfada etkinleştir** deyin, izin isterse **İzin ver**. Aşağı kaydırdıkça balonlar Türkçeye çevrilir.
 
 Görseller başka bir alan adından geliyorsa menüde **Görsel sunucusuna izin ver ve çevir** düğmesi çıkar. 8 GB RAM yeterlidir; okurken gereksiz sekmeleri kapatmak akıcılığı artırır.

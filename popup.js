@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS = {
   showOriginal: false,
   fontScale: 1,
   profile: "balanced",
-  readingDirection:'ltr',ocrEngine:'paddle',translationMode:'chrome',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
+  readingDirection:'ltr',ocrEngine:'paddle',translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
   debugMock: false
 };
 const KEY = "mangaflow.settings";
@@ -176,7 +176,7 @@ function renderTranslationSettings(s){
  $('testOllama').disabled=!s.ollamaEnabled;
  const usable=!['unsupported','unavailable'].includes(chromeState);
  $('translationMode').querySelector('[value="chrome"]').disabled=!usable&&s.translationMode!=='chrome';
- $('prepareChrome').disabled=!usable||preparing;$('prepareChrome').hidden=chromeState==='available'&&s.translationMode==='chrome';
+ $('prepareChrome').disabled=!usable||preparing;$('prepareChrome').hidden=s.translationMode!=='chrome'||chromeState==='available';$('chromeNote').hidden=s.translationMode!=='chrome';
 }
 // Chrome yerleşik çeviri: dil paketi indirmesini Chrome yalnızca kullanıcı tıklamasıyla başlatır; bu yüzden düğme açılır penceredir.
 const chromeTranslator=globalThis.MangaFlowChrome?new globalThis.MangaFlowChrome.ChromeBuiltinTranslator(globalThis):null;let chromeState='checking',preparing=false;

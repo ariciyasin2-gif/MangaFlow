@@ -7,7 +7,7 @@
     profile: "balanced",
     readingDirection: "ltr",
     ocrEngine: "paddle",
-    translationMode:'chrome',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
+    translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
     debugMock: false
   };
   const KEY = "mangaflow.settings";
@@ -257,7 +257,7 @@
   const Contract=globalThis.MangaFlowTranslation;
   // Offscreen motoru 'chrome' modunu tanımaz: Chrome yerleşik çeviri kullanılamadığında OPUS-MT seçeneğiyle çağrılır.
   function engineOptions(settings){return settings.translationMode==='chrome'?{...settings,translationMode:'opus'}:settings;}
-  class RealTranslator {constructor(settings,chromeApi=globalThis.MangaFlowChrome){this.settings=settings;this.id={chrome:'Chrome çevirisi (önerilen)',opus:'Hızlı: OPUS-MT',ollama:'Kaliteli: Ollama / Qwen',webgpu:'Deneysel: WebGPU / Qwen'}[settings.translationMode];this.version='router-v4';
+  class RealTranslator {constructor(settings,chromeApi=globalThis.MangaFlowChrome){this.settings=settings;this.id={chrome:'Chrome çevirisi',opus:'OPUS-MT',ollama:'Kaliteli: Ollama / Qwen',webgpu:'Deneysel: WebGPU / Qwen'}[settings.translationMode];this.version='router-v4';
       this.chromeApi=chromeApi;this.local=settings.translationMode==='chrome'&&chromeApi?new chromeApi.ChromeBuiltinTranslator(globalThis):null;}
     /** Chrome çevirisinin nerede kullanılabildiği: önce içerik betiği (mesaj gidiş-dönüşü yok), sonra eklenti kökenindeki offscreen belgesi. */
     async chromeStatus(){if(this.settings.translationMode!=='chrome')return {state:'off'};if(!this.local)return {state:'unsupported'};
