@@ -47,6 +47,8 @@ h3 { font-size: 11px; margin: 0; text-transform: uppercase; letter-spacing: .08e
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip b { color: var(--text); font-weight: 600; }
+.grant { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: #f43f5e14; border: 1px solid #f43f5e40; }
+.grant p { margin: 0; font-size: 12px; }
 .warn { margin: 0; font-size: 11px; padding: 8px 10px; border-radius: 10px; background: #f59e0b14; border: 1px solid #f59e0b40; color: var(--text); white-space: pre-line; }
 
 /* Düğmeler */

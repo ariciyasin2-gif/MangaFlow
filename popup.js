@@ -122,6 +122,9 @@ function renderProgress(status) {
   const warnings = (status.warnings || []).filter(Boolean);
   $("warningsText").hidden = !warnings.length; $("warningsText").textContent = warnings.join("\n");
   const n = (status.errors || []).length; $("errorCount").hidden = !n; $("errorCount").textContent = String(n);
+  lastErrors = status.errors || [];const missing = missingOrigins(lastErrors);
+  $("grantNeeded").hidden = !missing.length;
+  if (missing.length) $("grantNeededText").textContent = "Görseller " + missing.map((o) => new URL(o).host).join(", ") + " adresinden geliyor; okumak için izin gerekiyor.";
 }
 async function refresh() {
   const r = await send({ type: "getStatus" });
@@ -136,7 +139,7 @@ async function change(patch) {
 }
 async function activate() {
   if (tabId === void 0) return;
-  const tab=await chrome.tabs.get(tabId);const origin=new URL(tab.url).origin;const granted = await chrome.permissions.request({ origins: [origin+'/*'] });
+  const tab=await chrome.tabs.get(tabId);const origin=new URL(tab.url).origin;const granted = await chrome.permissions.request({ origins: siteOrigins(tab.url) });
   if (!granted) {
     $("permNote").textContent = "İzin verilmedi. İzin olmadan başka alan adlarındaki görseller okunamayabilir.";
   }
@@ -150,6 +153,18 @@ async function activate() {
   await send({ type: "settingsChanged", settings: s });
   await refresh();
 }
+// Görseller çoğu zaman aynı sitenin bir alt alan adından gelir (asurascans.com → cdn.asurascans.com): etkinleştirmede ikisine birden izin istenir.
+function siteBase(host){const p=host.split('.');if(p.length<=2||/^\d+$/.test(p.at(-1))||host.includes(':'))return host;const two=['co','com','net','org','gov','edu','ac'].includes(p.at(-2))&&p.at(-1).length===2;return p.slice(two?-3:-2).join('.');}
+function siteOrigins(url){const u=new URL(url),base=siteBase(u.hostname),out=[u.origin+'/*'];if(base.includes('.')&&!/^[\d.]+$/.test(base))out.push(`${u.protocol}//*.${base}/*`);return out;}
+/** "Görsel alan adı için erişim izni gerekli: <köken>" hatalarından izin istenecek kökenler. */
+const grantedOrigins=new Set();
+function missingOrigins(errors){const out=new Set();for(const e of errors||[]){const m=/erişim izni gerekli: (https?:\/\/[^\s/]+)/.exec(e.message||'');if(m&&!grantedOrigins.has(m[1]))out.add(m[1]);}return [...out];}
+async function grantMissing(){const origins=missingOrigins(lastErrors);if(!origins.length)return;
+ const granted=await chrome.permissions.request({origins:origins.map(o=>o+'/*')}).catch(()=>false);
+ if(!granted){$('grantNeededText').textContent='İzin verilmedi. Görseller bu sunucudan okunamaz.';return;}
+ for(const o of origins)grantedOrigins.add(o);
+ const r=await send({type:'translateNow'});render(r.ok?r.status:null);}
+let lastErrors=[];
 function renderTranslationSettings(s){
  $('translationMode').value=s.translationMode||'opus';$('ollamaEnabled').checked=s.ollamaEnabled;$('allowOpusFallback').checked=s.allowOpusFallback;
  const active=document.activeElement;for(const id of ['ollamaEndpoint','ollamaModel','storyContext'])if(active!==$(id))$(id).value=s[id]||DEFAULT_SETTINGS[id];
@@ -203,6 +218,7 @@ async function init() {
   $('testOllama').addEventListener('click',async()=>{try{const r=await chrome.runtime.sendMessage({type:'ollamaProbe'});$('ollamaNote').textContent=r.ok?'Ollama hazır: '+r.result.model+' / '+r.result.version.slice(0,12):r.error;}catch(e){$('ollamaNote').textContent=e.message;}});
   $('saveTranslationContext').addEventListener('click',()=>void change({glossary:$('glossary').value,storyContext:$('storyContext').value}));
   $('prepareChrome').addEventListener('click',()=>void prepareChrome());
+  $('grantNeededBtn').addEventListener('click',()=>void grantMissing());
   renderTranslationSettings(await loadSettings());void updateCapabilities();void updateChromeStatus().catch(()=>{});
   await refresh();
   let ticks=0;timer = window.setInterval(() => {void refresh();if(++ticks%3===0&&chromeState==='downloading'&&!preparing)void updateChromeStatus().catch(()=>{});}, 1e3);
