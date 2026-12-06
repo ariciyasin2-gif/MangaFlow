@@ -76,7 +76,8 @@
       let j = i; while (j < text.length && ".!?".includes(text[j])) j++;
       const run = text.slice(i, j); let k = j;
       while (k < text.length && "\"')]".includes(text[k])) k++;
-      if (!run.includes("..") && (k === text.length || /\s/.test(text[k]))) { out.push(text.slice(start, k).trim()); start = k; }
+      const abbreviation = run === "." && /(?:^|[\s"'(])(?:mr|mrs|ms|dr|st|sr|jr|lt|sgt|capt|prof|vs|no)$/i.test(text.slice(start, i));
+      if (!run.includes("..") && !abbreviation && (k === text.length || /\s/.test(text[k]))) { out.push(text.slice(start, k).trim()); start = k; }
       i = j - 1;
     }
     if (text.slice(start).trim()) out.push(text.slice(start).trim());
@@ -86,14 +87,14 @@
   // Manga lettering is ALL CAPS and OCR adds artefacts; translation models handle normal sentence case far better.
   function prepareSource(raw, dictionary = {}) {
     let t = String(raw || "").replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"').replace(/…/g, "...");
-    t = t.replace(/(\p{L})-\s+(\p{L})/gu, "$1$2");                  // word split across lines: "SOME- THING"
+    // Satır sonu tiresi content.js joinLines içinde birleştirilir; burada "I- I", "WAIT- WHAT?" gibi kekelemeler korunur.
     t = t.replace(/(^|\s)[|¦](?=\s|'|$)/g, "$1I").replace(/(?<=\p{Lu})[|¦](?=\p{Lu})/gu, "I");
     t = t.replace(/(?<=\p{Lu})0(?!\p{N})|(?<!\p{N})0(?=\p{Lu})/gu, "O");
     t = t.replace(/[~_=*#<>{}[\]^`\\|¦©®«»]+/g, " ");
     t = t.replace(/\.\s*\.(?:\s*\.)+/g, "...").replace(/\s+([,.!?;:])/g, "$1").replace(/\s+/g, " ").trim();
     const letters = (t.match(/\p{L}/gu) || []).length, upper = (t.match(/\p{Lu}/gu) || []).length;
     if (letters >= 3 && upper / letters > 0.7) {
-      t = t.toLocaleLowerCase("en").replace(/(?<![\p{L}\p{N}'])[il](?![\p{L}\p{N}])/gu, "I");   // "i", "i'm", OCR "l" for "I"
+      t = t.toLocaleLowerCase("en").replace(/(?<![\p{L}\p{N}])ok(?![\p{L}\p{N}])/gu, "OK").replace(/(?<![\p{L}\p{N}'])[il](?![\p{L}\p{N}])/gu, "I");   // "i", "i'm", OCR "l" for "I"
       t = splitSentences(t).map(s => s.replace(/^([^\p{L}]*)(\p{L})/u, (_, p, c) => p + c.toLocaleUpperCase("en"))).join(" ");
       for (const source of Object.keys(dictionary)) {
         const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

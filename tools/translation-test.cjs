@@ -17,13 +17,13 @@ await test('BÜYÜK HARF manga metni cümle düzenine çevrilir, OCR artıkları
 assert.equal(C.prepareSource('HEY, ARE YOU OKAY? YOU LOOK PALE.'),'Hey, are you okay? You look pale.');
 assert.equal(C.prepareSource("| CAN'T BELIEVE l CAME BACK. G0 AWAY ~"),"I can't believe I came back. Go away");
 assert.equal(C.prepareSource('THAT IS IMPOSSIBLE . . . NOBODY SURVIVED'),'That is impossible... nobody survived');
-assert.equal(C.prepareSource('A LITTLE TIRED FROM THE TRAIN- ING.'),'A little tired from the training.');
+assert.equal(C.prepareSource("I- I DON'T KNOW. WAIT- WHAT?"),"I- I don't know. Wait- what?");assert.equal(C.prepareSource('MR. KIM IS HERE. OK?'),'Mr. kim is here. OK?');
 assert.equal(C.prepareSource('STAY BEHIND ME, JINWOO!',{Jinwoo:'Jinwoo'}),'Stay behind me, Jinwoo!');
 assert.equal(C.prepareSource('Normal text, Bob. OK?'),'Normal text, Bob. OK?');});
 await test('Balon cümlelere ayrılır; üç nokta cümleyi bölmez',()=>{
 assert.deepEqual([...C.splitSentences('Hey, are you okay? You look pale.')],['Hey, are you okay?','You look pale.']);
 assert.deepEqual([...C.splitSentences('Wait... is that blood?! No way!')],['Wait... is that blood?!','No way!']);
 assert.deepEqual([...C.splitSentences('"Stop!" he said')],['"Stop!"','he said']);
-assert.deepEqual([...C.splitSentences('What? !')],['What? !']);});
+assert.deepEqual([...C.splitSentences('What? !')],['What? !']);assert.deepEqual([...C.splitSentences('Mr. Kim is here. Dr. Lee too.')],['Mr. Kim is here.','Dr. Lee too.']);});
 fs.writeFileSync(path.join(__dirname,'translation-results.json'),JSON.stringify(tests,null,2));console.log('NOT: Protokol yanıtları gerçek Qwen kalite testi değildir.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

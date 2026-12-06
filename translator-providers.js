@@ -43,7 +43,12 @@ export class OpusTranslator {
     // OPUS often drops the second sentence of a balloon ("Are you okay? You look pale."), so translate one sentence at a time.
     for (const { text } of request.balloons) {
       const parts = [];
-      for (const sentence of C.splitSentences(text)) { abortIfCancelled(signal); parts.push(await this.translateSentence(model, sentence, dictionary)); }
+      for (const sentence of C.splitSentences(text)) {
+        // Olay döngüsüne kısa dönüş: aksi halde 'cancel' mesajı iş bitene kadar işlenmez.
+        await new Promise(resolve => setTimeout(resolve, 0));
+        abortIfCancelled(signal);
+        parts.push(await this.translateSentence(model, sentence, dictionary));
+      }
       out.push(parts.join(' ').replace(/\s+/g, ' ').trim());
     }
     return { translations: C.validate(out, request, false), engine: C.OPUS, warnings: [], metrics: { elapsedMs: performance.now() - started } };
