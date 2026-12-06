@@ -30,6 +30,33 @@
     }
     return lo;
   }
+  /** sRGB bileşeninden (0–255) göreli parlaklık (WCAG). */
+  function channel(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }
+  function luminance(r, g, b) { return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); }
+  function contrast(a, b) { return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); }
+  /**
+   * Balon kutusunun altındaki RGBA pikselleri (Uint8ClampedArray benzeri) için arka plan/metin rengi seçer.
+   * Yazı pikselleri azınlıkta olduğundan parlaklık ortancası zemini temsil eder; zemin rengi ortancanın
+   * tarafındaki piksellerin ortalamasıdır. Metin rengi, zeminle daha yüksek kontrast veren siyah ya da beyazdır.
+   */
+  function balloonColors(px) {
+    const n = Math.floor((px?.length ?? 0) / 4);
+    if (!n) return null;
+    const lum = new Float32Array(n);
+    for (let i = 0; i < n; i++) lum[i] = luminance(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]);
+    const sorted = Float32Array.from(lum).sort();
+    const median = sorted[n >> 1], dark = median < 0.18;
+    let r = 0, g = 0, b = 0, k = 0;
+    for (let i = 0; i < n; i++) {
+      // Zemin tarafındaki pikseller: açık zeminde ortancadan çok koyu olmayanlar, koyu zeminde çok açık olmayanlar.
+      if (dark ? lum[i] <= median * 2 + 0.02 : lum[i] >= median * 0.6) { r += px[i * 4]; g += px[i * 4 + 1]; b += px[i * 4 + 2]; k++; }
+    }
+    if (!k) return null;
+    r = Math.round(r / k); g = Math.round(g / k); b = Math.round(b / k);
+    const L = luminance(r, g, b), fg = contrast(L, 0) >= contrast(L, 1) ? "#111111" : "#ffffff";
+    const hex = v => v.toString(16).padStart(2, "0");
+    return { bg: `#${hex(r)}${hex(g)}${hex(b)}`, fg, dark: fg === "#ffffff", luminance: L };
+  }
   const HOST_ID = "mangaflow-root";
   class OverlayRenderer {
     host;
@@ -64,8 +91,10 @@
       for (const l of this.layers.values()) l.lastW = -1;
       this.schedule();
     }
+    /** Çevirisi henüz gelmemiş (tr boş) balonlar çizilmez; aşamalı gösterimde aynı görsel çeviriler geldikçe yeniden çizilir. */
     render(img, bubbles) {
       this.remove(img);
+      bubbles = bubbles.filter((b) => typeof b.tr === "string" && b.tr);
       if (bubbles.length === 0 || !img.isConnected) return;
       const el = document.createElement("div");
       el.style.position = "absolute";
@@ -81,7 +110,7 @@
           textAlign: "center",
           padding: "2px 3px",
           background: b.bg ?? "#ffffff",
-          color: "#111111",
+          color: b.fg ?? "#111111",
           fontFamily: '"Comic Neue","Comic Sans MS",system-ui,sans-serif',
           fontWeight: "700",
           lineHeight: "1.15",
@@ -164,5 +193,5 @@
     }
   }
 
- globalThis.MangaFlowOverlay={OverlayRenderer,HOST_ID};
+ globalThis.MangaFlowOverlay={OverlayRenderer,HOST_ID,balloonColors,luminance};
 })();
