@@ -1,21 +1,108 @@
-:root { color-scheme: light dark; font-family: system-ui, sans-serif; font-size: 13px; }
-body { width: 300px; margin: 0; padding: 12px; }
-header { display: flex; align-items: center; justify-content: space-between; }
-h1 { font-size: 16px; margin: 0; }
-.badge { padding: 2px 8px; border-radius: 10px; background: #999; color: #fff; font-size: 11px; }
-.badge.on { background: #2e8b57; }
-section { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
-section[hidden] { display: none; }
-button { padding: 6px 10px; border-radius: 6px; border: 1px solid #8884; cursor: pointer; background: transparent; color: inherit; }
-button.primary { background: #3b6df0; color: #fff; border-color: transparent; }
-button.danger { color: #c0392b; }
-.row { display: flex; gap: 6px; align-items: center; }
-.col { display: flex; flex-direction: column; gap: 4px; }
-.note { margin: 0; font-size: 11px; opacity: 0.75; }
-.dev { font-size: 11px; opacity: 0.8; }
-.status { font-size: 12px; line-height: 1.5; }
-input, select, textarea { max-width: 100%; box-sizing: border-box; }
+/* MangaFlow açılır pencere — koyu varsayılan, sistem açık temadaysa açık. */
+:root {
+  color-scheme: dark light;
+  --bg: #0f1016; --bg2: #151722; --card: #1a1c28; --card2: #222536; --line: #2c2f44;
+  --text: #eceef6; --muted: #9a9fb8; --accent: #8b5cf6; --accent2: #ec4899; --ok: #22c55e; --warn: #f59e0b; --bad: #f43f5e;
+  --grad: linear-gradient(135deg, var(--accent), var(--accent2));
+  --radius: 14px; --shadow: 0 1px 0 #ffffff08 inset, 0 6px 20px #0006;
+  font: 13px/1.45 "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #f4f4f9; --bg2: #eceaf6; --card: #ffffff; --card2: #f3f2fa; --line: #e3e1ee; --text: #1b1b29; --muted: #6b6f86; --shadow: 0 1px 2px #1b1b2914, 0 6px 18px #1b1b290d; }
+}
+* { box-sizing: border-box; }
+body { font: 13px/1.45 "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; width: 360px; margin: 0; padding: 14px; background: radial-gradient(120% 60% at 100% 0%, #8b5cf622, transparent 60%), var(--bg); color: var(--text); }
+[hidden] { display: none !important; }
+
+/* Başlık */
+.top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.logo { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: var(--grad); color: #ffffffe6; box-shadow: 0 6px 16px #8b5cf655; }
+h1 { font-size: 15px; margin: 0; letter-spacing: -.01em; }
+.sub { margin: 0; font-size: 11px; color: var(--muted); }
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--card2); color: var(--muted); border: 1px solid var(--line); }
+.badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .7; }
+.badge.on { color: var(--ok); background: #22c55e1a; border-color: #22c55e40; }
+.badge.on::before { opacity: 1; box-shadow: 0 0 0 3px #22c55e33; animation: pulse 2s infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px #22c55e10; } }
+
+/* Kartlar */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 10px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
+h2 { font-size: 16px; margin: 0; }
+h3 { font-size: 11px; margin: 0; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; }
+.hero { align-items: center; text-align: center; padding: 22px 16px 16px; }
+.hero-art { color: var(--accent); }
+
+/* İlerleme */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.stat { background: var(--card2); border-radius: 10px; padding: 8px 4px; text-align: center; }
+.stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.stat span { font-size: 10px; color: var(--muted); }
+.stat:last-child b.has { color: var(--bad); }
+.progress { height: 6px; border-radius: 999px; background: var(--card2); overflow: hidden; }
+.progress span { display: block; height: 100%; width: 0; background: var(--grad); border-radius: inherit; transition: width .4s ease; }
+.progress.busy span { background-size: 200% 100%; background-image: linear-gradient(90deg, var(--accent), var(--accent2), var(--accent)); animation: flow 1.6s linear infinite; }
+@keyframes flow { to { background-position: -200% 0; } }
+.progress-label { margin: -4px 0 0; display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip b { color: var(--text); font-weight: 600; }
+.warn { margin: 0; font-size: 11px; padding: 8px 10px; border-radius: 10px; background: #f59e0b14; border: 1px solid #f59e0b40; color: var(--text); white-space: pre-line; }
+
+/* Düğmeler */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-weight: 600; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); cursor: pointer; transition: transform .08s ease, filter .15s ease, background .15s ease; }
+.btn:hover:not(:disabled) { filter: brightness(1.08); }
+.btn:active:not(:disabled) { transform: scale(.98); }
+.btn.block { width: 100%; }
+.btn.primary { background: var(--grad); color: #fff; border-color: transparent; box-shadow: 0 6px 16px #8b5cf640; }
+.btn.soft { background: #8b5cf61a; border-color: #8b5cf640; color: var(--accent); }
+@media (prefers-color-scheme: dark) { .btn.soft { color: #c4b5fd; } }
+.btn.ghost { background: transparent; color: var(--muted); }
+.btn.danger { color: var(--bad); }
+.btn:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Anahtarlar */
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+.toggle small { display: block; font-size: 11px; color: var(--muted); }
+.switch { appearance: none; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 999px; background: var(--line); position: relative; cursor: pointer; transition: background .2s ease; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0005; transition: transform .2s ease; }
+.switch:checked { background: var(--grad); }
+.switch:checked::after { transform: translateX(16px); }
+
+/* Alanlar */
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.field-head { display: flex; justify-content: space-between; }
+.field-head output { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+select, input[type="url"], textarea { font: inherit; color: var(--text); background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; width: 100%; }
+select { appearance: none; padding-right: 30px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='%239a9fb8' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; text-overflow: ellipsis; }
+option { background: var(--card); color: var(--text); }
 textarea { resize: vertical; }
-code { display: block; overflow-wrap: anywhere; font-size: 11px; }
-button:disabled { opacity: 0.55; cursor: default; }
-ul { margin: 4px 0 0; padding-left: 16px; font-size: 11px; max-height: 100px; overflow: auto; }
+input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0; }
+
+.note { margin: 0; font-size: 11px; color: var(--muted); }
+.note.info { padding: 8px 10px; border-radius: 10px; background: var(--card2); }
+
+/* Katlanır bölümler */
+.fold { padding: 0; gap: 0; }
+.fold > summary { list-style: none; cursor: pointer; padding: 12px 14px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+.fold > summary::-webkit-details-marker, .sub-fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after, .sub-fold > summary::after { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .2s ease; margin-right: 2px; }
+.fold[open] > summary::after, .sub-fold[open] > summary::after { transform: rotate(225deg); }
+.fold-body { display: flex; flex-direction: column; gap: 10px; padding: 0 14px 14px; }
+.sub-fold { border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; }
+.sub-fold > summary { list-style: none; cursor: pointer; padding: 9px 0; font-size: 12px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.sub-fold[open] { padding-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+.sub-fold > summary { margin-bottom: 0; }
+.count { margin-left: auto; margin-right: 8px; font-size: 10px; padding: 1px 7px; border-radius: 999px; background: #f43f5e26; color: var(--bad); }
+.diag { background: var(--card2); border-radius: 10px; padding: 8px 10px; }
+.diag-title { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; }
+.status { font-size: 11px; line-height: 1.5; white-space: pre-line; color: var(--muted); font-variant-numeric: tabular-nums; }
+code { display: block; overflow-wrap: anywhere; font-size: 11px; padding: 6px 8px; border-radius: 8px; background: var(--card2); }
+ul { margin: 0; padding-left: 16px; font-size: 11px; max-height: 120px; overflow: auto; color: var(--muted); }
+
+.footer-actions { display: flex; justify-content: space-between; gap: 8px; }
+.footer-actions .btn { flex: 1; padding: 8px; font-weight: 500; }
+
+::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

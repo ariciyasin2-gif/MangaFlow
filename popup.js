@@ -78,17 +78,17 @@ function render(status) {
   $("badge").textContent = status ? "Açık" : "Kapalı";
   $("badge").classList.toggle("on", !!status);
   $("controls").hidden = !status;
-  $("activate").hidden = !!status;
-  $("permNote").hidden = !!status;
+  $("welcome").hidden = !!status;
   if (!status) return;
   const s = status.settings;
   renderTranslationSettings(s);
   $("auto").checked = s.autoTranslate;
   $("showOriginal").checked = s.showOriginal;
-  $("fontScale").value = String(s.fontScale);
+  if (document.activeElement !== $("fontScale")) { $("fontScale").value = String(s.fontScale); showFontScale(s.fontScale); }
   $("profile").value = s.profile;
   $("readingDirection").value = s.readingDirection || "ltr";
   $("ocrEngine").value = s.ocrEngine;
+  renderProgress(status);
   $("status").textContent = `Görsel: ${status.total} · Kuyrukta: ${status.queued} · İşleniyor: ${status.running} · Tamamlanan: ${status.done} · Başarısız: ${status.failed}
 OCR: ${status.ocrEngine}
 Çeviri: ${status.translator}
@@ -104,6 +104,24 @@ ${(status.warnings||[]).join("\n")}`;
       return li;
     })
   );
+}
+function showFontScale(v) { $("fontScaleValue").textContent = "%" + Math.round(Number(v) * 100); }
+const ENGINE_NAMES = { chrome: "Chrome çevirisi", opus: "OPUS-MT", ollama: "Ollama / Qwen", webgpu: "WebGPU / Qwen" };
+function chip(el, label, value) { const b = document.createElement("b"); b.textContent = value; el.replaceChildren(label + " · ", b); el.title = label + ": " + value; }
+// Kart: sayılar, ilerleme çubuğu, motor çipleri ve uyarılar (ayrıntılı metin "Gelişmiş > Teknik durum"da kalır).
+function renderProgress(status) {
+  const total = status.total || 0, done = status.done || 0, busy = (status.queued || 0) + (status.running || 0);
+  $("statDone").textContent = done; $("statQueued").textContent = status.queued || 0; $("statRunning").textContent = status.running || 0; $("statFailed").textContent = status.failed || 0;
+  $("statFailed").classList.toggle("has", (status.failed || 0) > 0);
+  $("progressBar").style.width = (total ? Math.round(100 * Math.min(1, (done + (status.failed || 0)) / total)) : 0) + "%";
+  $("progressBar").parentElement.classList.toggle("busy", busy > 0);
+  $("progressText").textContent = !total ? "Görsel bekleniyor" : busy ? `${done}/${total} görsel çevrildi` : `${done}/${total} görsel · hazır`;
+  $("engineStateText").textContent = status.engineState || "";
+  chip($("chipOcr"), "OCR", /PP-OCR|Paddle/i.test(status.ocrEngine || "") ? "PaddleOCR" : /Tesseract/i.test(status.ocrEngine || "") ? "Tesseract" : (status.ocrEngine || "—"));
+  chip($("chipTr"), "Çeviri", ENGINE_NAMES[status.lastEngine] || ENGINE_NAMES[status.settings?.translationMode] || "—");
+  const warnings = (status.warnings || []).filter(Boolean);
+  $("warningsText").hidden = !warnings.length; $("warningsText").textContent = warnings.join("\n");
+  const n = (status.errors || []).length; $("errorCount").hidden = !n; $("errorCount").textContent = String(n);
 }
 async function refresh() {
   const r = await send({ type: "getStatus" });
@@ -138,7 +156,7 @@ function renderTranslationSettings(s){
  if(active!==$('glossary'))$('glossary').value=Object.entries(s.glossary||{}).map(([a,b])=>a+' = '+b).join('\n');
  const ollamaOption=$('translationMode').querySelector('[value="ollama"]');
  ollamaOption.disabled=!s.ollamaEnabled;
- ollamaOption.textContent=s.ollamaEnabled?'Kaliteli — Ollama / Qwen':'Kaliteli — Ollama / Qwen (bağlantı kapalı)';
+ ollamaOption.textContent=s.ollamaEnabled?'Ollama / Qwen (yerel)':'Ollama / Qwen (kapalı)';
  $('translationMode').querySelector('[value="webgpu"]').disabled=!capabilities?.supported;
  $('testOllama').disabled=!s.ollamaEnabled;
  const usable=!['unsupported','unavailable'].includes(chromeState);
@@ -153,7 +171,7 @@ async function prepareChrome(){if(!chromeTranslator||preparing)return;preparing=
  try{const sample=await chromeTranslator.prepare(p=>{$('chromeNote').textContent='Türkçe dil paketi indiriliyor: %'+Math.round(Math.min(1,p)*100);});preparing=false;await change({translationMode:'chrome'});await updateChromeStatus();$('chromeNote').textContent='Chrome yerleşik çeviri hazır ve seçildi. Deneme: “Hello, my friend!” → “'+sample+'”. Yeni görseller bununla çevrilir.';}
  catch(e){preparing=false;await updateChromeStatus().catch(()=>{});$('chromeNote').textContent='Chrome çevirisi hazırlanamadı: '+(e.message||e)+' OPUS-MT kullanılmaya devam eder.';}}
 async function updateCapabilities(){try{const r=await chrome.runtime.sendMessage({type:'engine',op:'capabilities'});capabilities=r.ok?r.result:{supported:false,reason:r.error};}catch(e){capabilities={supported:false,reason:e.message};}
- $('capabilityNote').textContent=capabilities.reason+(capabilities.supported?' Bu sürümün gerçek manga testinde Qwen çıktısı doğrulanamadı; çalışan sürüm olarak sunulmaz.':'');$('translationMode').querySelector('[value="webgpu"]').textContent=capabilities.supported?'Deneysel — Qwen (son çeviri testi başarısız)':'Deneysel — bu cihazda kullanılamıyor';renderTranslationSettings(await loadSettings());}
+ $('capabilityNote').textContent=capabilities.reason+(capabilities.supported?' Bu sürümün gerçek manga testinde Qwen çıktısı doğrulanamadı; çalışan sürüm olarak sunulmaz.':'');$('translationMode').querySelector('[value="webgpu"]').textContent=capabilities.supported?'Qwen / WebGPU (deneysel)':'Qwen / WebGPU (bu cihazda yok)';renderTranslationSettings(await loadSettings());}
 // Ollama kapatılınca yalnızca Ollama modu OPUS'a döner; Chrome/OPUS seçimi korunur.
 async function modeWithoutOllama(){const m=(await loadSettings()).translationMode;return m==='ollama'?'opus':m;}
 async function init() {
@@ -166,6 +184,7 @@ async function init() {
   });
   $("auto").addEventListener("change", (e) => void change({ autoTranslate: e.target.checked }));
   $("showOriginal").addEventListener("change", (e) => void change({ showOriginal: e.target.checked }));
+  $("fontScale").addEventListener("input", (e) => showFontScale(e.target.value));
   $("fontScale").addEventListener("change", (e) => void change({ fontScale: Number(e.target.value) }));
   $("profile").addEventListener("change", (e) => void change({ profile: e.target.value }));
   $("readingDirection").addEventListener("change", (e) => void change({ readingDirection: e.target.value }));
