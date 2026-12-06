@@ -1,6 +1,7 @@
 # Bilinen sınırlar
 
 - Sürüm adayıdır. Tüm manga siteleri, bağımsız Edge ve çok saatli oturumlar doğrulanmadı.
+- Varsayılan OCR PP-OCR'dır (tek iş parçacıklı WASM). Eğik/dönük SFX yazıları okunmaz; ilk kullanımda modeller (~10 MB) birkaç saniyede yüklenir. Tesseract açılır pencereden seçilebilir.
 - OCR İngilizce içindir; dikey Japonca desteklenmez. Tesseract balon/panel algılama modeli değildir. Yakın balonlar, çizim içi yazı ve parça sınırları hataya yol açabilir.
 - 24.000 piksel programatik test ve bir gerçek manga görselinin sınırlı grubu test edildi; geniş manga veri kümesi değildir.
 - Tek satırlık, OCR güveni 70'in altında ve en az üç harfli kelimelerden en fazla birini içeren metin balon sayılmaz; çizim gürültüsünü elemek için bu bilinçli bir ödünleşimdir. Düşük güvenle okunan `NO!`, `WHAT?!` gibi kısa gerçek balonlar da düşebilir. Harf oranı düşük satırlar (yalnızca sayı veya simge, ör. `100%`, `3:00`) metin sayılmaz. Bu eleme yalnızca sentetik test sayfalarında ölçüldü.
