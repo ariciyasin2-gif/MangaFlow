@@ -24,6 +24,7 @@ await test('Balon cümlelere ayrılır; üç nokta cümleyi bölmez',()=>{
 assert.deepEqual([...C.splitSentences('Hey, are you okay? You look pale.')],['Hey, are you okay?','You look pale.']);
 assert.deepEqual([...C.splitSentences('Wait... is that blood?! No way!')],['Wait... is that blood?!','No way!']);
 assert.deepEqual([...C.splitSentences('"Stop!" he said')],['"Stop!"','he said']);
-assert.deepEqual([...C.splitSentences('What? !')],['What? !']);assert.deepEqual([...C.splitSentences('Mr. Kim is here. Dr. Lee too.')],['Mr. Kim is here.','Dr. Lee too.']);});
+assert.deepEqual([...C.splitSentences('What? !')],['What? !']);assert.deepEqual([...C.splitSentences('Mr. Kim is here. Dr. Lee too.')],['Mr. Kim is here.','Dr. Lee too.']);
+assert.deepEqual([...C.splitSentences('Wait, no. Stop!')],['Wait, no.','Stop!']);assert.deepEqual([...C.splitSentences('He is No. 1 here.')],['He is No. 1 here.']);assert.equal(C.prepareSource('I SAID NO. LEAVE.'),'I said no. Leave.');});
 fs.writeFileSync(path.join(__dirname,'translation-results.json'),JSON.stringify(tests,null,2));console.log('NOT: Protokol yanıtları gerçek Qwen kalite testi değildir.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

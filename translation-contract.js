@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
   const PROMPT_VERSION = "manga-tr-3";
-  const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1-sentences1" });
+  const OPUS = Object.freeze({ id: "opus", model: "onnx-community/opus-mt-tc-big-en-tr", version: "ce128ea8-q8-vocabfix1-sentences2" });
   // Chrome's built-in on-device Translator API. The provider appends the browser major version, since the model ships with Chrome.
   // The offscreen engine (translation-worker) never receives this mode; content.js maps it to OPUS when the API is unusable.
   const CHROME = Object.freeze({ id: "chrome", model: "chrome-builtin-translator/en-tr", version: "chrome-translator-v1" });
@@ -80,7 +80,8 @@
       let j = i; while (j < text.length && ".!?".includes(text[j])) j++;
       const run = text.slice(i, j); let k = j;
       while (k < text.length && "\"')]".includes(text[k])) k++;
-      const abbreviation = run === "." && /(?:^|[\s"'(])(?:mr|mrs|ms|dr|st|sr|jr|lt|sgt|capt|prof|vs|no)$/i.test(text.slice(start, i));
+      // "No." is an abbreviation only before a number ("No. 1"); otherwise it is the common reply "No." ("Wait, no. Stop!").
+      const before = text.slice(start, i), abbreviation = run === "." && (/(?:^|[\s"'(])(?:mr|mrs|ms|dr|st|sr|jr|lt|sgt|capt|prof|vs)$/i.test(before) || (/(?:^|[\s"'(])no$/i.test(before) && /^\s*\d/.test(text.slice(j))));
       if (!run.includes("..") && !abbreviation && (k === text.length || /\s/.test(text[k]))) { out.push(text.slice(start, k).trim()); start = k; }
       i = j - 1;
     }
