@@ -154,6 +154,8 @@ async function prepareChrome(){if(!chromeTranslator||preparing)return;preparing=
  catch(e){preparing=false;await updateChromeStatus().catch(()=>{});$('chromeNote').textContent='Chrome çevirisi hazırlanamadı: '+(e.message||e)+' OPUS-MT kullanılmaya devam eder.';}}
 async function updateCapabilities(){try{const r=await chrome.runtime.sendMessage({type:'engine',op:'capabilities'});capabilities=r.ok?r.result:{supported:false,reason:r.error};}catch(e){capabilities={supported:false,reason:e.message};}
  $('capabilityNote').textContent=capabilities.reason+(capabilities.supported?' Bu sürümün gerçek manga testinde Qwen çıktısı doğrulanamadı; çalışan sürüm olarak sunulmaz.':'');$('translationMode').querySelector('[value="webgpu"]').textContent=capabilities.supported?'Deneysel — Qwen (son çeviri testi başarısız)':'Deneysel — bu cihazda kullanılamıyor';renderTranslationSettings(await loadSettings());}
+// Ollama kapatılınca yalnızca Ollama modu OPUS'a döner; Chrome/OPUS seçimi korunur.
+async function modeWithoutOllama(){const m=(await loadSettings()).translationMode;return m==='ollama'?'opus':m;}
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab?.id;
@@ -177,8 +179,8 @@ async function init() {
   $('extensionOrigin').textContent='chrome-extension://'+chrome.runtime.id;
   $('translationMode').addEventListener('change',e=>void change({translationMode:e.target.value}));
   $('allowOpusFallback').addEventListener('change',e=>void change({allowOpusFallback:e.target.checked}));
-  $('ollamaEnabled').addEventListener('change',async e=>{try{if(e.target.checked){const current=globalThis.MangaFlowTranslation.options({ollamaEndpoint:$('ollamaEndpoint').value,ollamaModel:$('ollamaModel').value});const granted=await chrome.permissions.request({origins:[current.ollamaEndpoint+'/*']});if(!granted)throw Error('Yerel Ollama izni verilmedi.');await change({ollamaEndpoint:current.ollamaEndpoint,ollamaModel:current.ollamaModel,ollamaEnabled:true});}else await change({ollamaEnabled:false,translationMode:'opus'});}catch(error){e.target.checked=false;$('ollamaNote').textContent=error.message;}});
-  for(const id of ['ollamaEndpoint','ollamaModel'])$(id).addEventListener('change',async()=>{await change({[id]:$(id).value,ollamaEnabled:false,translationMode:'opus'});$('ollamaNote').textContent='Ayar değişti. Bağlantıyı yeniden etkinleştirin.';});
+  $('ollamaEnabled').addEventListener('change',async e=>{try{if(e.target.checked){const current=globalThis.MangaFlowTranslation.options({ollamaEndpoint:$('ollamaEndpoint').value,ollamaModel:$('ollamaModel').value});const granted=await chrome.permissions.request({origins:[current.ollamaEndpoint+'/*']});if(!granted)throw Error('Yerel Ollama izni verilmedi.');await change({ollamaEndpoint:current.ollamaEndpoint,ollamaModel:current.ollamaModel,ollamaEnabled:true});}else await change({ollamaEnabled:false,translationMode:await modeWithoutOllama()});}catch(error){e.target.checked=false;$('ollamaNote').textContent=error.message;}});
+  for(const id of ['ollamaEndpoint','ollamaModel'])$(id).addEventListener('change',async()=>{await change({[id]:$(id).value,ollamaEnabled:false,translationMode:await modeWithoutOllama()});$('ollamaNote').textContent='Ayar değişti. Bağlantıyı yeniden etkinleştirin.';});
   $('testOllama').addEventListener('click',async()=>{try{const r=await chrome.runtime.sendMessage({type:'ollamaProbe'});$('ollamaNote').textContent=r.ok?'Ollama hazır: '+r.result.model+' / '+r.result.version.slice(0,12):r.error;}catch(e){$('ollamaNote').textContent=e.message;}});
   $('saveTranslationContext').addEventListener('click',()=>void change({glossary:$('glossary').value,storyContext:$('storyContext').value}));
   $('prepareChrome').addEventListener('click',()=>void prepareChrome());
