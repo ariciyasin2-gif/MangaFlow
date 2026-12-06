@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCharacterDict, ctcDecode, dbBoxes, mergeLines } from '../ocr-paddle.js';
+import { parseCharacterDict, ctcDecode, dbBoxes, mergeLines, activeBands, planRecognition, separateLines, recognizeImage, PADDLE_DEFAULTS } from '../ocr-paddle.js';
 
 test('PP-OCR sözlüğü inference.yml içinden okunur (tek tırnak kaçışı dahil)', () => {
   const yml = "PostProcess:\n  name: CTCLabelDecode\n  character_dict:\n" + ['a', 'b', "''''", "'!'", ':', 'c', 'd', 'e', 'f', 'g', 'h'].map(v => '  - ' + v).join('\n') + '\nPreProcess:\n';
@@ -27,4 +27,63 @@ test('Aynı satırdaki kelime kutuları birleşir, alt satır ayrı kalır', () 
   const l = (text, x, y, w) => ({ text, confidence: 90, box: { x, y, w, h: 30 } });
   const r = mergeLines([l('YES,', 120, 0, 60), l('OH,', 40, 2, 50), l('SIR!', 50, 40, 60)]);
   assert.deepEqual(r.map(x => x.text), ['OH, YES,', 'SIR!']);
+});
+
+/** Her adımda en olası sınıf ve olasılığı verilen CTC çıktısı. */
+function ctc(steps, C) { const d = new Float32Array(steps.length * C); steps.forEach(([c, p], t) => { d[t * C + c] = p; }); return d; }
+test('PP-OCR güveni: noktalama belirsizliği cezalandırılmaz, tek çok belirsiz harf (SFX çöpü) eşiğin altına iner', () => {
+  const dict = ['W', 'H', 'A', 'T', '?', 'm', 't', 'a'], C = dict.length + 2, id = ch => dict.indexOf(ch) + 1;
+  const what = ctcDecode(ctc([[id('W'), 1], [id('H'), 1], [id('A'), 1], [id('T'), 1], [id('?'), 0.5]], C), 5, C, dict);
+  assert.equal(what.text, 'WHAT?'); assert.ok(what.confidence > 99, 'kısa gerçek balon 70 eşiğinin üstünde kalmalı');
+  const junk = ctcDecode(ctc([[id('m'), 0.49], [id('t'), 0.68], [id('a'), 0.37], [id('t'), 0.85]], C), 4, C, dict);
+  assert.equal(junk.text, 'mtat'); assert.ok(junk.confidence < 70 && junk.confidence > 0);
+  const punct = ctcDecode(ctc([[id('?'), 0.8]], C), 1, C, dict);
+  assert.ok(Math.abs(punct.confidence - 80) < 1e-3, 'harfsiz satırda tüm karakterlerin ortalaması');
+});
+
+test('Boş (tek renkli) satır bantları algılamaya gönderilmez; yakın bantlar birleşir', () => {
+  const w = 10, h = 400, rgba = new Uint8ClampedArray(w * h * 4).fill(255);
+  const ink = y => { for (let x = 2; x < 6; x++) { const p = (y * w + x) * 4; rgba[p] = rgba[p + 1] = rgba[p + 2] = 0; } };
+  ink(50); ink(60); ink(300);
+  assert.deepEqual(activeBands(rgba, w, h), [[18, 93], [268, 333]]);
+  assert.deepEqual(activeBands(new Uint8ClampedArray(w * h * 4).fill(255), w, h), []);
+  ink(150); assert.deepEqual(activeBands(rgba, w, h), [[18, 333]], 'bandGap (96) içindeki bantlar tek çalıştırmada');
+});
+
+test('Tanıma planı genişliğe göre sıralar; yalnızca benzer genişlikler (dolgu ≤ %15) aynı gruba girer', () => {
+  const boxes = [300, 40, 120, 44, 200, 130, 125].map((w, i) => ({ x: i, y: 0, w, h: 24 }));
+  const g = planRecognition(boxes, { ...PADDLE_DEFAULTS, batch: 2 });
+  assert.deepEqual(g.map(x => x.map(i => i.box.w)), [[40, 44], [120, 125], [130], [200], [300]]);
+  assert.equal(g[0][1].rw, 88);
+});
+
+test('Sıkı satır aralığında genişletilmiş kutular çekirdeklerin ortasından ayrılır', () => {
+  const a = { x: 0, y: 0, w: 200, h: 40, d: 8 }, b = { x: 50, y: 30, w: 80, h: 34, d: 8 }, c = { x: 400, y: 30, w: 50, h: 30, d: 8 };
+  separateLines([a, b, c]);
+  assert.equal(a.h, 35); assert.equal(b.y, 35); assert.equal(b.h, 29);
+  assert.deepEqual(c, { x: 400, y: 30, w: 50, h: 30, d: 8 }, 'yatayda örtüşmeyen kutu değişmez');
+});
+
+/** Sahte ORT/tuval: düz beyaz sayfaya siyah şeritler; algılama her şerit için kutu döndürür, tanıma "HI" der. */
+function fakeDeps(onDet) {
+  const stripes = [100, 900, 1700, 2500];
+  const canvas = (cw, ch) => { let call; return { width: cw, height: ch, getContext: () => ({ clearRect() {}, drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh) { call = { sy, sh, dh }; },
+    getImageData(x, y, w, h) { const d = new Uint8ClampedArray(w * h * 4).fill(255); for (let r = 0; r < h; r++) { const iy = call.sy + r * call.sh / call.dh; if (stripes.some(s => iy >= s && iy < s + 20)) for (let c = 0; c < w * 2; c++) if (c % 4 < 3) d[r * w * 4 + c] = 0; } return { data: d }; } }) }; };
+  const det = { inputNames: ['x'], outputNames: ['y'], async run(feeds) { const [, , h, w] = feeds.x.dims, prob = new Float32Array(w * h), px = feeds.x.data;
+    for (let i = 0; i < w * h; i++) if (px[i] < 0) prob[i] = 0.9; onDet?.(h); return { y: { data: prob } }; } };
+  const rec = { inputNames: ['x'], outputNames: ['y'], async run(feeds) { const [n, , , W] = feeds.x.dims, T = W / 8, C = 4, data = new Float32Array(n * T * C);
+    for (let k = 0; k < n; k++) { data[(k * T) * C + 1] = 1; data[(k * T + 1) * C + 2] = 1; for (let t = 2; t < T; t++) data[(k * T + t) * C] = 1; } return { y: { data, dims: [n, T, C] } }; } };
+  return { ort: { Tensor: class { constructor(type, data, dims) { this.data = data; this.dims = dims; } } }, det, rec, dict: ['H', 'I'], makeCanvas: canvas };
+}
+test('recognizeImage boş bantları atlar ve şeritleri satır olarak okur', async () => {
+  const heights = [], r = await recognizeImage({}, 640, 3000, fakeDeps(h => heights.push(h)));
+  assert.equal(r.lines.length, 4); assert.ok(r.lines.every(l => l.text === 'HI'));
+  assert.ok(r.stats.detRows < 1200, 'beyaz alanlar algılamaya gönderilmemeli: ' + r.stats.detRows);
+  assert.deepEqual(r.lines.map(l => Math.round(l.box.y + l.box.h / 2)), [110, 910, 1710, 2510]);
+});
+test('recognizeImage iptali algılama adımları arasında yakalar; tanıma çalışmaz', async () => {
+  const ac = new AbortController(), deps = fakeDeps(() => ac.abort());
+  let recRuns = 0; const run = deps.rec.run; deps.rec.run = (...a) => { recRuns++; return run(...a); };
+  await assert.rejects(recognizeImage({}, 640, 3000, deps, {}, ac.signal), { name: 'AbortError' });
+  assert.equal(recRuns, 0);
 });

@@ -252,7 +252,7 @@
   }
   async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
   // OCR önbelleği motor başına ayrı sürüm taşır; motor değişince eski sonuçlar kullanılmaz.
-  class RealOcr {constructor(kind='paddle'){this.kind=kind==='tesseract'?'tesseract':'paddle';this.id=this.kind==='paddle'?'PP-OCR (PaddleOCR) / İngilizce':'Tesseract.js 6 / İngilizce';this.version=this.kind==='paddle'?'ppocr-v6tdet-en5rec-v1':'tess6-eng-v3';}async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData,ocrEngine:this.kind},signal);abortIfNeeded(signal);return r;}}
+  class RealOcr {constructor(kind='paddle'){this.kind=kind==='tesseract'?'tesseract':'paddle';this.id=this.kind==='paddle'?'PP-OCR (PaddleOCR) / İngilizce':'Tesseract.js 6 / İngilizce';this.version=this.kind==='paddle'?'ppocr-v6tdet-en5rec-v2':'tess6-eng-v3';}async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData,ocrEngine:this.kind},signal);abortIfNeeded(signal);return r;}}
   const Contract=globalThis.MangaFlowTranslation;
   // Offscreen motoru 'chrome' modunu tanımaz: Chrome yerleşik çeviri kullanılamadığında OPUS-MT seçeneğiyle çağrılır.
   function engineOptions(settings){return settings.translationMode==='chrome'?{...settings,translationMode:'opus'}:settings;}
@@ -460,6 +460,8 @@
         const b = ls[j].box;
         const ho = horizontalOverlap(a, b);
         if (ho / Math.min(a.w, b.w) < overlapRatio) continue;
+        // Balonun yanındaki büyük SFX ("WHOOSH") satır yüksekliğiyle ayrılır: aynı balonun satırları benzer boydadır.
+        if (Math.max(a.h, b.h) > 2.5 * Math.min(a.h, b.h)) continue;
         const gap = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
         if (gap <= gapFactor * Math.min(a.h, b.h) && Math.abs((a.x+a.w/2)-(b.x+b.w/2)) < Math.max(a.w,b.w)*0.35 && Math.abs(a.y-b.y)>Math.min(a.h,b.h)*0.4) uf.union(i, j);
       }
@@ -666,10 +668,12 @@
       }
     }
     let warmed = false;
-    /** İlk görselde çeviri modelini OCR ile paralel yükler; aksi halde model ancak ilk OCR bitince yüklenmeye başlar. */
+    /** İlk görselde OCR ve çeviri modellerini paralel yükler; aksi halde model ancak ilk OCR bitince yüklenmeye başlar. */
     function warmup() {
       if (warmed) return;
       warmed = true;
+      // Seçili OCR motorunun modeli de ilk görselde yüklenir (PP-OCR seçiliyse Tesseract yüklenmez).
+      void engine('warmupOcr', { ocrEngine: ocr.kind }).catch(() => {});
       void translator.warmup().catch(() => { warmed = false; });
     }
     function schedule(img, prio) {

@@ -90,7 +90,7 @@ Eklenti kimliği ayarlar ekranında ve tarayıcının eklenti ayrıntılarında 
 
 - `content.js`: gözlemciler, sınırlı görev kuyruğu, Pipeline ve IndexedDB.
 - `ocr-engine.js`: tekrar kullanılan Tesseract, örtüşmeli parçalar ve iptal.
-- `ocr-paddle.js`: PP-OCR motoru (DBNet algılama, CTC tanıma, satır birleştirme); açılır penceredeki "Metin okuma (OCR)" ayarıyla seçilir.
+- `ocr-paddle.js`: PP-OCR motoru (DBNet algılama, CTC tanıma, satır birleştirme); açılır penceredeki "Metin okuma (OCR)" ayarıyla seçilir. Sayfada ilk görsel görüldüğünde yalnızca seçili OCR motoru ön yüklenir (PP-OCR seçiliyken Tesseract worker'ı oluşturulmaz). Boş (tek renkli) satır bantları algılamaya gönderilmez, tanıma benzer genişlikteki satırları birlikte çalıştırır; iptal her algılama/tanıma adımı arasında denetlenir, zaman aşımında oturumlar yenilenir.
 - `overlay-renderer.js`: ölçeklenen metin katmanı.
 - `translation-contract.js`, `translator.d.ts`: ortak çeviri arayüzü, sıralı balonlar, sözlük, bağlam ve doğrulama.
 - `translator-providers.js`: OPUS, Ollama ve WebGPU sağlayıcıları.

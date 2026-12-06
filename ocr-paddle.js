@@ -1,9 +1,11 @@
 // PP-OCR (PaddleOCR) motoru: DBNet metin algılama (PP-OCRv6 tiny det) + CTC tanıma (en_PP-OCRv5 mobile rec), onnxruntime-web WASM.
 // ocr-engine.js recognize() ile aynı sonuç biçimi: {width,height,lines:[{text,confidence(0-100),box:{x,y,w,h}}],ms}
 // Çekirdek DOM'dan bağımsızdır (Node testleri aynı kodu çalıştırır); tarayıcı bağlantısı en alttadır.
-export const PADDLE_DEFAULTS = { detMaxWidth: 640, tile: 1536, overlap: 160, thresh: 0.3, boxThresh: 0.6, unclip: 1.5, minSize: 3, recH: 48, recMaxW: 1600, batch: 8 };
+// blankRange/bandPad/bandGap: boş (tek renkli) satır bantları algılamaya gönderilmez (webtoon kare araları).
+export const PADDLE_DEFAULTS = { detMaxWidth: 640, tile: 1536, overlap: 160, thresh: 0.3, boxThresh: 0.5, unclip: 1.5, minSize: 3, recH: 48, recMaxW: 1600, batch: 8, batchSlack: 1.15, blankRange: 40, bandPad: 32, bandGap: 96 };
 export const PADDLE_MODELS = { det: 'models/PaddlePaddle/PP-OCRv6_tiny_det_onnx/inference.onnx', rec: 'models/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/inference.onnx', recConfig: 'models/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/inference.yml' };
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
+const abortError = () => new DOMException('İptal edildi', 'AbortError');
 
 /** inference.yml içindeki PostProcess.character_dict listesini okur (yalnızca düz ve tek tırnaklı YAML değerleri). */
 export function parseCharacterDict(yml) {
@@ -20,15 +22,31 @@ export function parseCharacterDict(yml) {
   if (dict.length < 10) throw Error('PP-OCR sözlüğü eksik');
   return dict;
 }
-function pixels(makeCanvas, img, sx, sy, sw, sh, dw, dh, cw = dw, ch = dh) {
-  const c = makeCanvas(cw, ch), x = c.getContext('2d', { willReadFrequently: true });
-  x.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
-  return x.getImageData(0, 0, cw, ch).data;
+/** Tek tuval yeniden kullanılır (her kırpma için yeni tuval oluşturmak yavaştı); okunmayan bölge temizlenir. */
+function painter(makeCanvas) {
+  let c, x;
+  return (img, sx, sy, sw, sh, dw, dh) => {
+    if (!c || c.width < dw || c.height < dh) { c = makeCanvas(Math.max(dw, c?.width || 0), Math.max(dh, c?.height || 0)); x = c.getContext('2d', { willReadFrequently: true }); }
+    x.clearRect(0, 0, dw, dh); x.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+    return x.getImageData(0, 0, dw, dh).data;
+  };
 }
-/** RGBA → CHW, BGR sırası, ImageNet normalizasyonu (Paddle algılama eğitimiyle aynı); doldurma satırları 0 (ortalama). */
-function detTensor(rgba, w, h, vh) {
-  const t = new Float32Array(3 * w * h), n = w * h;
-  for (let i = 0; i < w * vh; i++) { const p = i * 4;
+/** Metin içerebilecek satır bantları: parlaklık aralığı blankRange'i aşan satırlar, bandPad kadar genişletilip bandGap'ten yakınsa birleştirilir. */
+export function activeBands(rgba, w, h, o = PADDLE_DEFAULTS) {
+  const bands = [];
+  for (let y = 0; y < h; y++) {
+    let lo = 255, hi = 0;
+    for (let i = y * w * 4, e = i + w * 4; i < e; i += 4) { const v = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8; if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (hi - lo <= o.blankRange) continue;
+    const y0 = Math.max(0, y - o.bandPad), y1 = Math.min(h, y + 1 + o.bandPad), last = bands.at(-1);
+    if (last && y0 - last[1] <= o.bandGap) last[1] = y1; else bands.push([y0, y1]);
+  }
+  return bands;
+}
+/** RGBA → CHW, BGR sırası, ImageNet normalizasyonu (Paddle algılama eğitimiyle aynı); [y0, y0+vh) satırları, doldurma 0 (ortalama). */
+function detTensor(rgba, w, h, y0, vh) {
+  const t = new Float32Array(3 * w * h), n = w * h, off = y0 * w;
+  for (let i = 0; i < w * vh; i++) { const p = (i + off) * 4;
     t[i] = (rgba[p + 2] / 255 - MEAN[0]) / STD[0]; t[n + i] = (rgba[p + 1] / 255 - MEAN[1]) / STD[1]; t[2 * n + i] = (rgba[p] / 255 - MEAN[2]) / STD[2]; }
   return t;
 }
@@ -52,20 +70,46 @@ export function dbBoxes(prob, w, h, o = PADDLE_DEFAULTS) {
     const score = sum / (bw * bh);
     if (score < o.boxThresh) continue;
     const d = bw * bh * o.unclip / (2 * (bw + bh));
-    boxes.push({ x: x0 - d, y: y0 - d, w: bw + 2 * d, h: bh + 2 * d, score });
+    boxes.push({ x: x0 - d, y: y0 - d, w: bw + 2 * d, h: bh + 2 * d, score, d });
   }
   return boxes;
 }
-/** CTC açgözlü çözüm: tekrarları birleştir, boş sınıfı (0) at; sözlükten sonraki son sınıf boşluk karakteridir. */
+const ALNUM = /[\p{L}\p{N}]/u;
+/**
+ * CTC açgözlü çözüm: tekrarları birleştir, boş sınıfı (0) at; sözlükten sonraki son sınıf boşluk karakteridir.
+ * Güven (0-100): harf/rakamların ortalama olasılığı ile en belirsiz harfin karışımı (0.6·ort + 0.4·min).
+ * Noktalama ("?", "...") belirsizliği cezalandırılmaz; çizimdeki Korece SFX'ten çıkan "mtat" gibi çöpte en az
+ * bir harf çok belirsizdir ve güven content.js'in tek satır eşiğinin (70) altına düşer.
+ */
 export function ctcDecode(data, T, C, dict) {
-  let text = '', sum = 0, n = 0, prev = -1;
+  let text = '', sum = 0, n = 0, lsum = 0, ln = 0, lmin = 1, prev = -1;
   for (let t = 0; t < T; t++) {
     let best = 0, bp = -Infinity; const o = t * C;
     for (let c = 0; c < C; c++) if (data[o + c] > bp) { bp = data[o + c]; best = c; }
-    if (best !== 0 && best !== prev) { text += best - 1 < dict.length ? dict[best - 1] : ' '; sum += bp; n++; }
+    if (best !== 0 && best !== prev) {
+      const ch = best - 1 < dict.length ? dict[best - 1] : ' '; text += ch; sum += bp; n++;
+      if (ALNUM.test(ch)) { lsum += bp; ln++; if (bp < lmin) lmin = bp; }
+    }
     prev = best;
   }
-  return { text: text.replace(/\s+/g, ' ').trim(), confidence: n ? 100 * sum / n : 0 };
+  const confidence = ln ? 100 * (0.6 * lsum / ln + 0.4 * lmin) : n ? 100 * sum / n : 0;
+  return { text: text.replace(/\s+/g, ' ').trim(), confidence };
+}
+/**
+ * Sıkı satır aralığında unclip genişletmesi kutuyu alttaki/üstteki satırın harflerine taşırır ("my life." satırının "l/f" uçları
+ * "I will protect..." kırpmasına girip tanımayı bozuyordu). Yatayda örtüşen iki kutu dikeyde de örtüşüyorsa sınır, iki çekirdek
+ * (genişletilmemiş) bölgenin ortasına çekilir. Kutular yerinde değişir; d = her yöndeki genişletme payı.
+ */
+export function separateLines(boxes) {
+  for (const a of boxes) for (const b of boxes) {
+    if (a === b || a.y + a.h / 2 >= b.y + b.h / 2) continue; // a üstte
+    const ho = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), aCore = a.y + a.h - a.d, bCore = b.y + b.d;
+    if (ho <= 0 || a.y + a.h <= b.y || bCore <= aCore) continue;
+    const m = (aCore + bCore) / 2;
+    if (a.y + a.h > m) a.h = m - a.y;
+    if (b.y < m) { b.h -= m - b.y; b.y = m; }
+  }
+  return boxes;
 }
 /** Aynı satırda kelime aralığıyla bölünmüş kutuları tek satıra birleştirir (content.js gruplaması satır bekler). */
 export function mergeLines(lines) {
@@ -84,45 +128,69 @@ export function mergeLines(lines) {
   }
   return ls.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
 }
-/** Tüm görsel: algılama (en fazla detMaxWidth genişlik, örtüşen dikey dilimler) → kırp → toplu tanıma → satır birleştirme. */
+/**
+ * Kutuları tanıma genişliğine göre sıralayıp gruplar. Gruptaki her satır en genişine kadar doldurulur ve dolgu da hesaplanır;
+ * bu yüzden yalnızca genişliği ilk satırın batchSlack katını aşmayanlar aynı gruba girer (sabit 8'li gruplar tanımayı ~%50 yavaşlatıyordu).
+ */
+export function planRecognition(boxes, o = PADDLE_DEFAULTS) {
+  const items = boxes.map(box => ({ box, rw: Math.max(8, Math.min(o.recMaxW, Math.ceil(o.recH * box.w / box.h))) })).sort((a, b) => a.rw - b.rw), groups = [];
+  for (const it of items) { const g = groups.at(-1); if (g && g.length < o.batch && it.rw <= g[0].rw * o.batchSlack) g.push(it); else groups.push([it]); }
+  return groups;
+}
+/** Event loop'a bir tur verir: iptal mesajı ancak böyle işlenebilir (WASM çalışması ve mikro görevler araya girmez). */
+const yieldTask = () => new Promise(r => setTimeout(r, 0));
+/**
+ * Tüm görsel: algılama (en fazla detMaxWidth genişlik, örtüşen dikey dilimler, boş bantlar atlanır) → kırp → toplu tanıma → satır birleştirme.
+ * signal verilirse her algılama/tanıma adımı arasında event loop'a dönülür ve iptal denetlenir.
+ */
 export async function recognizeImage(img, width, height, deps, opts = {}, signal) {
   const o = { ...PADDLE_DEFAULTS, ...opts }, { ort, det, rec, dict, makeCanvas } = deps;
-  const check = () => { if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError'); };
-  const t0 = performance.now();
+  const step = async () => { if (!signal) return; await yieldTask(); if (signal.aborted) throw abortError(); };
+  const t0 = performance.now(), paint = painter(makeCanvas), stats = { detRuns: 0, detRows: 0, recRuns: 0, boxes: 0, detMs: 0, recMs: 0 };
   const dw = Math.max(32, Math.round(Math.min(width, o.detMaxWidth) / 32) * 32), s = dw / width, dh = Math.round(height * s), raw = [];
   for (let ty = 0; ty < dh; ty += o.tile - o.overlap) {
-    const vh = Math.min(o.tile, dh - ty), th = Math.ceil(vh / 32) * 32;
-    const rgba = pixels(makeCanvas, img, 0, ty / s, width, vh / s, dw, vh, dw, th);
-    const out = await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', detTensor(rgba, dw, th, vh), [1, 3, th, dw]) }); check();
+    const vh = Math.min(o.tile, dh - ty), rgba = paint(img, 0, ty / s, width, vh / s, dw, vh);
     const ownTop = ty === 0 ? 0 : o.overlap / 2, ownBottom = ty + vh >= dh ? Infinity : vh - o.overlap / 2;
-    for (const b of dbBoxes(out[det.outputNames[0]].data, dw, th, o)) { const cy = b.y + b.h / 2; if (cy >= ownTop && cy < ownBottom) raw.push({ x: b.x / s, y: (b.y + ty) / s, w: b.w / s, h: b.h / s }); }
+    for (const [y0, y1] of activeBands(rgba, dw, vh, o)) {
+      const bh = y1 - y0, th = Math.ceil(bh / 32) * 32;
+      const out = await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', detTensor(rgba, dw, th, y0, bh), [1, 3, th, dw]) });
+      stats.detRuns++; stats.detRows += th;
+      for (const b of dbBoxes(out[det.outputNames[0]].data, dw, th, o)) { const cy = y0 + b.y + b.h / 2; if (cy >= ownTop && cy < ownBottom) raw.push({ x: b.x / s, y: (b.y + y0 + ty) / s, w: b.w / s, h: b.h / s, d: b.d / s }); }
+      await step();
+    }
     if (ty + vh >= dh) break;
   }
-  const items = raw.map(b => { const x = Math.max(0, Math.floor(b.x)), y = Math.max(0, Math.floor(b.y)); return { x, y, w: Math.min(width, Math.ceil(b.x + b.w)) - x, h: Math.min(height, Math.ceil(b.y + b.h)) - y }; })
-    .filter(b => b.w > 2 && b.h > 2).map(box => ({ box, rw: Math.max(8, Math.min(o.recMaxW, Math.ceil(o.recH * box.w / box.h))) })).sort((a, b) => a.rw - b.rw);
-  const lines = [];
-  for (let i = 0; i < items.length; i += o.batch) {
-    const group = items.slice(i, i + o.batch), W = Math.max(...group.map(g => g.rw)), H = o.recH, n = W * H, t = new Float32Array(group.length * 3 * n);
+  stats.detMs = performance.now() - t0;
+  separateLines(raw);
+  const boxes = raw.map(b => { const x = Math.max(0, Math.floor(b.x)), y = Math.max(0, Math.floor(b.y)); return { x, y, w: Math.min(width, Math.ceil(b.x + b.w)) - x, h: Math.min(height, Math.ceil(b.y + b.h)) - y }; }).filter(b => b.w > 2 && b.h > 2);
+  stats.boxes = boxes.length;
+  const lines = [], H = o.recH;
+  for (const group of planRecognition(boxes, o)) {
+    const W = group.at(-1).rw, n = W * H, t = new Float32Array(group.length * 3 * n);
     group.forEach((g, k) => {
-      const rgba = pixels(makeCanvas, img, g.box.x, g.box.y, g.box.w, g.box.h, g.rw, H), base = k * 3 * n;
+      const rgba = paint(img, g.box.x, g.box.y, g.box.w, g.box.h, g.rw, H), base = k * 3 * n;
       for (let y = 0; y < H; y++) for (let x = 0; x < g.rw; x++) { const p = (y * g.rw + x) * 4, q = y * W + x;
         t[base + q] = rgba[p + 2] / 127.5 - 1; t[base + n + q] = rgba[p + 1] / 127.5 - 1; t[base + 2 * n + q] = rgba[p] / 127.5 - 1; }
     });
-    const out = await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', t, [group.length, 3, H, W]) }); check();
+    const out = await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', t, [group.length, 3, H, W]) }); stats.recRuns++;
     const r = out[rec.outputNames[0]], [, T, C] = r.dims;
     group.forEach((g, k) => { const d = ctcDecode(r.data.subarray(k * T * C, (k + 1) * T * C), T, C, dict); if (d.text) lines.push({ ...d, box: g.box }); });
+    await step();
   }
-  return { width, height, lines: mergeLines(lines), ms: performance.now() - t0 };
+  stats.recMs = performance.now() - t0 - stats.detMs;
+  return { width, height, lines: mergeLines(lines), ms: performance.now() - t0, stats };
 }
 
 // --- Tarayıcı (offscreen belge) bağlantısı ---
-let enginePromise;
-function interrupted(p, signal) { return new Promise((resolve, reject) => { const abort = () => reject(new DOMException('İptal edildi', 'AbortError')); if (signal.aborted) return abort(); signal.addEventListener('abort', abort, { once: true }); Promise.resolve(p).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort)); }); }
+let enginePromise, lastRun = Promise.resolve();
+/** İptal edilince hemen reddeder; alttaki iş bir sonraki adım sınırında kendisi durur. */
+export function interrupted(p, signal) { return new Promise((resolve, reject) => { const abort = () => reject(abortError()); if (signal.aborted) return abort(); signal.addEventListener('abort', abort, { once: true }); Promise.resolve(p).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort)); }); }
 function loadEngine(onState) {
   return enginePromise ??= (async () => {
     onState('OCR: PP-OCR modelleri yükleniyor');
     const url = p => chrome.runtime.getURL(p);
     const ort = await import(url('vendor/ort.webgpu.min.mjs'));
+    // Tek iş parçacığı: çok iş parçacıklı WASM SharedArrayBuffer, yani COOP/COEP (cross-origin isolation) ister.
     ort.env.wasm.wasmPaths = url('vendor/'); ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = false; ort.env.logLevel = 'error';
     const so = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
     const [det, rec, yml] = await Promise.all([ort.InferenceSession.create(url(PADDLE_MODELS.det), so), ort.InferenceSession.create(url(PADDLE_MODELS.rec), so), fetch(url(PADDLE_MODELS.recConfig)).then(r => r.text())]);
@@ -130,15 +198,39 @@ function loadEngine(onState) {
     return { ort, det, rec, dict: parseCharacterDict(yml), makeCanvas: (w, h) => new OffscreenCanvas(w, h) };
   })().catch(e => { enginePromise = undefined; throw e; });
 }
-export async function warmupPaddle(onState) { await loadEngine(onState); }
-export function cancelPaddle() { /* oturum durumsuz; zaman aşımında bir sonraki istek modeli yeniden kullanır */ }
+/** Modelleri yükler ve küçük bir boş çalıştırmayla WASM çekirdeklerini/belleği hazırlar (ilk gerçek görsel daha hızlı başlar). */
+export async function warmupPaddle(onState) {
+  const run = lastRun.then(async () => {
+    const { ort, det, rec } = await loadEngine(onState);
+    await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', new Float32Array(3 * 64 * 64), [1, 3, 64, 64]) });
+    await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', new Float32Array(3 * 48 * 96), [1, 3, 48, 96]) });
+  });
+  lastRun = run.catch(() => {});
+  await run;
+}
+/** Zaman aşımı: oturumlar bir sonraki istekte yeniden oluşturulur; eskiler, süren çalıştırma bitince serbest bırakılır. */
+export function cancelPaddle() {
+  const old = enginePromise, running = lastRun; enginePromise = undefined;
+  old?.then(d => running.finally(() => { d.det.release?.(); d.rec.release?.(); })).catch(() => {});
+}
+const PREVIOUS_RUN_WAIT = 10000;
 export async function recognizePaddle(data, signal, onState) {
-  const start = performance.now(), deps = await interrupted(loadEngine(onState), signal);
-  const img = await createImageBitmap(await (await fetch(data)).blob());
-  try {
-    if (img.width > 8192 || img.width * img.height > 180000000) throw Error('Görsel güvenli bellek sınırını aşıyor');
-    onState('OCR: PP-OCR metin okuyor');
-    const r = await recognizeImage(img, img.width, img.height, deps, {}, signal);
-    return { ...r, ms: performance.now() - start };
-  } finally { img.close(); }
+  const start = performance.now(), previous = lastRun;
+  const work = (async () => {
+    // Aynı oturumda iki çalıştırma üst üste binmez; önceki iş takılı kaldıysa motor yenilenir.
+    let settled = false; await Promise.race([previous.then(() => { settled = true; }), new Promise(r => setTimeout(r, PREVIOUS_RUN_WAIT))]);
+    if (!settled) cancelPaddle();
+    if (signal.aborted) throw abortError();
+    const deps = await loadEngine(onState);
+    const img = await createImageBitmap(await (await fetch(data)).blob());
+    try {
+      if (img.width > 8192 || img.width * img.height > 180000000) throw Error('Görsel güvenli bellek sınırını aşıyor');
+      if (signal.aborted) throw abortError();
+      onState('OCR: PP-OCR metin okuyor');
+      return await recognizeImage(img, img.width, img.height, deps, {}, signal);
+    } finally { img.close(); }
+  })();
+  lastRun = work.then(() => {}, () => {});
+  const r = await interrupted(work, signal);
+  return { ...r, ms: performance.now() - start };
 }
