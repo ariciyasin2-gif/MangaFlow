@@ -22,7 +22,18 @@
 - **Uyumlu kaplama rengi:** Türkçe kutunun rengi, balonun altındaki görüntü bölgesinden (küçültülmüş kopyada, parlaklık ortancasıyla) örneklenir: koyu sistem kutularında koyu zemin + beyaz yazı, beyaz balonlarda beyaz zemin + siyah yazı.
 - **İlk yükleme maliyeti:** OPUS modeli tarayıcı oturumu başına bir kez yüklenir ve geliştirme makinesinde yaklaşık 7 sn sürdü (eskiden ~37 sn; model dosyalarının parça parça kopyalanması kaldırıldı). Yükleme ilk manga görseli görüldüğünde OCR ile paralel başlar. Model hazırken aynı makinede sayfa başına yaklaşık 7 sn (OCR ~3,8 sn + çeviri ~3,5 sn) ölçüldü; süre donanıma ve sayfadaki metin miktarına göre değişir.
 
-## Hızlı başlangıç
+## Kolay kurulum (Node.js gerekmez)
+
+1. [Releases](https://github.com/ariciyasin2-gif/MangaFlow/releases/latest) sayfasından **`MangaFlow-0.3.1.zip`** dosyasını indirin (~400 MB; OCR ve çeviri modelleri içindedir, eklenti çalışırken internetten model indirmez).
+2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaFlow`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
+3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
+4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
+5. Yapboz simgesinden MangaFlow'u sabitleyin. Menüden bir kez **Chrome çevirisini hazırla**'ya tıklayın (Chrome 138+; yoksa eklenti OPUS-MT ile çalışır).
+6. Bir manga/webtoon bölümünde MangaFlow → **Bu sayfada etkinleştir** deyin, izin isterse **İzin ver**. Aşağı kaydırdıkça balonlar Türkçeye çevrilir.
+
+Görseller başka bir alan adından geliyorsa menüde **Görsel sunucusuna izin ver ve çevir** düğmesi çıkar. 8 GB RAM yeterlidir; okurken gereksiz sekmeleri kapatmak akıcılığı artırır.
+
+## Geliştirici kurulumu
 
 Node.js 24 ve npm gereklidir. Kaynağı klonlayıp proje klasöründe çalıştırın:
 
