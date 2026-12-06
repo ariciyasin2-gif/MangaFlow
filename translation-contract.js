@@ -72,6 +72,10 @@
       return text;
     });
   }
+  // Manga/webtoon metninde sık geçen, küçük harfe çevrilmemesi gereken kısaltmalar (gerçek kelimelerle çakışanlar bilerek yok: IT, US, ER).
+  const ACRONYMS = ["VP", "CEO", "CFO", "COO", "CTO", "HR", "PR", "TV", "ID", "ICU", "FBI", "CIA", "NYPD", "USA", "UK", "EU", "UN", "VIP", "DNA", "NPC", "HP", "MP", "EXP", "PVP", "RPG", "CCTV", "SNS", "MVP", "DM", "CPR", "GPS", "IQ", "ASAP", "MC", "PD", "PE", "DJ", "ATM", "SUV"];
+  // "I" bu kelimelere OCR'da sıkça yapışır: "ALLI", "ANDI", "BUTI". Birleşik halleri İngilizce kelime değildir.
+  const I_HOSTS = "all|and|but|so|if|when|what|that|because|before|after|until|where|how|why|then|now|than|could|should|would|did|was|were|had|have|wish|think|know|guess|hope|maybe|unless|since|while|once|even";
   // Ends a sentence unless it is an ellipsis ("..." usually continues the same thought in manga).
   function splitSentences(text) {
     const out = []; let start = 0;
@@ -100,7 +104,14 @@
     const letters = (t.match(/\p{L}/gu) || []).length, upper = (t.match(/\p{Lu}/gu) || []).length;
     if (letters >= 3 && upper / letters > 0.7) {
       t = t.toLocaleLowerCase("en").replace(/(?<![\p{L}\p{N}])ok(?![\p{L}\p{N}])/gu, "OK").replace(/(?<![\p{L}\p{N}'])[il](?![\p{L}\p{N}])/gu, "I");   // "i", "i'm", OCR "l" for "I"
+      // OCR "ALL I" → "ALLI": sık bir kelimeye yapışmış "I" ayrılır (yalnızca büyük harf metinde; birleşik hal gerçek kelime değildir).
+      t = t.replace(new RegExp("(?<![\\p{L}'])(" + I_HOSTS + ")i(?![\\p{L}'])", "gu"), "$1 I");
+      t = t.replace(/(?<![\p{L}])alright(?![\p{L}])/gu, "all right");
       t = splitSentences(t).map(s => s.replace(/^([^\p{L}]*)(\p{L})/u, (_, p, c) => p + c.toLocaleUpperCase("en"))).join(" ");
+      // Kısaltmalar ("VP", "CEO") ve rütbe harfleri ("level A", "S-rank") büyük harf kalır; küçük harfle model onları kelime sanıyor.
+      t = t.replace(new RegExp("(?<![\\p{L}\\p{N}])(" + ACRONYMS.join("|") + ")(?![\\p{L}\\p{N}])", "giu"), m => m.toUpperCase());
+      t = t.replace(/(?<![\p{L}])(level|rank|class|grade|tier|type|plan)\s+([a-z])(?![\p{L}'])/giu, (_, w, c) => w + " " + c.toUpperCase());
+      t = t.replace(/(?<![\p{L}])([a-z])-(rank|class|grade|tier|level)(?![\p{L}])/giu, (_, c, w) => c.toUpperCase() + "-" + w);
       for (const source of Object.keys(dictionary)) {
         const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         t = t.replace(new RegExp("(?<![\\p{L}\\p{N}])" + escaped + "(?![\\p{L}\\p{N}])", "giu"), source);
@@ -108,11 +119,66 @@
     }
     return t;
   }
+  // --- Balonlara bölünmüş cümleler (webtoon: bir cümle çoğu zaman 2-3 balona ya da iki görsele yayılır) ---
+  const TERMINAL = /[.!?…]["'”’)\]]*$/u, TRAIL_ELLIPSIS = /(?:\.{2,}|…)["'”’)\]]*$/u, LEAD_ELLIPSIS = /^["'“‘(\[]*(?:\.{2,}|…)/u;
+  /** a balonu b balonunda devam ediyor mu? Noktalamasız bitiş (virgül, tire, kelime) ya da "..." ile bitip "..." ile başlama. */
+  function continues(a, b) {
+    a = String(a || "").trim(); b = String(b || "").trim();
+    if (!a || !b) return false;
+    if (TRAIL_ELLIPSIS.test(a)) return LEAD_ELLIPSIS.test(b);
+    if (TERMINAL.test(a)) return false;
+    // Tek kelimelik ünlem/ses ("HUH", "UGH") cümle başı değildir; virgül/tireyle biten ya da en az 3 kelimelik metin devam eder.
+    return /[,;:\-–—]$/u.test(a) || a.split(/\s+/).length >= 3;
+  }
+  /** Ham (OCR) parçaları tek kaynak cümlede birleştirir; "...+..." eklemi kaldırılır. */
+  function joinSources(parts) {
+    return parts.reduce((acc, p, i) => {
+      p = String(p).trim();
+      if (!i) return p;
+      if (TRAIL_ELLIPSIS.test(acc) && LEAD_ELLIPSIS.test(p)) return acc.replace(/(?:\.{2,}|…)(["'”’)\]]*)$/u, "$1") + " " + p.replace(/^(["'“‘(\[]*)(?:\.{2,}|…)\s*/u, "$1");
+      return acc + " " + p;
+    }, "");
+  }
+  /** Türkçe çeviriyi kaynak parçaların uzunluğuna göre kelime sınırından böler; yakında virgül varsa oradan böler.
+   *  "..." ile bağlanmış parçalar bölünme yerinde "..." ile gösterilir. Her parça en az bir kelime alır (yetmezse "…"). */
+  function splitTranslation(text, sources) {
+    const n = sources.length, words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    if (n <= 1) return [words.join(" ")];
+    if (words.length < n) return [words.join(" ") || "…", ...Array(n - 1).fill("…")];
+    const weights = sources.map(x => Math.max(1, String(x).replace(/[^\p{L}\p{N}]/gu, "").length)), total = weights.reduce((a, b) => a + b, 0);
+    const lens = words.map(w => w.replace(/[^\p{L}\p{N}]/gu, "").length || 1), wordTotal = lens.reduce((a, b) => a + b, 0);
+    const cuts = []; let acc = 0, wi = 0, wacc = 0;
+    for (let k = 0; k < n - 1; k++) {
+      acc += weights[k];
+      const target = wordTotal * acc / total;
+      while (wi < words.length && wacc + lens[wi] / 2 < target) wacc += lens[wi++];
+      let cut = Math.max(wi, (cuts.at(-1) ?? 0) + 1);
+      // Yakındaki doğal sınırdan böl: önce ±3 kelime içinde cümle sonu (". ! ?"), yoksa ±2 içinde virgül/üç nokta.
+      const ok = c => c > (cuts.at(-1) ?? 0) && c < words.length;
+      const near = (re, ds) => ds.map(d => cut + d).find(c => ok(c) && re.test(words[c - 1]));
+      cut = near(/[.!?]["'”’)]*$/u, [0, 1, -1, 2, -2, 3, -3]) ?? near(/[,;:…]$|\.{2,}$/u, [0, 1, -1, 2, -2]) ?? cut;
+      cuts.push(Math.min(cut, words.length - (n - 1 - k)));
+    }
+    const parts = []; let start = 0;
+    for (const c of [...cuts, words.length]) { parts.push(words.slice(start, Math.max(start, c)).join(" ")); start = Math.max(start, c); }
+    return parts.map((p, i) => {
+      if (!p) return "…";
+      if (i < n - 1 && TRAIL_ELLIPSIS.test(sources[i]) && !/[.…,;:!?]$/u.test(p)) p += "...";
+      if (i > 0 && LEAD_ELLIPSIS.test(sources[i]) && !/^[.…]/u.test(p)) p = "..." + p;
+      return p;
+    });
+  }
+  /** Sıralı balon metinlerini birleşik çeviri gruplarına ayırır: [[0],[1,2],[3]]. Bir grup en fazla 3 balon. */
+  function continuationGroups(texts, max = 3) {
+    const groups = [];
+    texts.forEach((t, i) => { const g = groups.at(-1); if (g && g.length < max && continues(texts[g.at(-1)], t)) g.push(i); else groups.push([i]); });
+    return groups;
+  }
   function cacheIdentity(engine, request) {
     const r = normalizeRequest(request);
     return JSON.stringify({ engine: { id: engine.id, model: engine.model, version: engine.version }, prompt: PROMPT_VERSION, glossary: Object.entries(protectedGlossary(r)).sort(([a], [b]) => a.localeCompare(b)), context: r.context, previous: r.previous, balloons: r.balloons });
   }
-  const api = { PROMPT_VERSION, OPUS, QWEN, CHROME, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, messages, schema, validate, cacheIdentity, prepareSource, splitSentences };
+  const api = { PROMPT_VERSION, OPUS, QWEN, CHROME, MODES, glossary, options, normalizeRequest, protectedGlossary, terms, messages, schema, validate, cacheIdentity, prepareSource, splitSentences, continues, joinSources, splitTranslation, continuationGroups };
   root.MangaFlowTranslation = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

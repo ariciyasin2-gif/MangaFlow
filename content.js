@@ -584,7 +584,7 @@
   function chunkRanges(n,plan=CHUNK_PLAN){const out=[];let i=0,k=0;while(i<n){const size=plan[Math.min(k++,plan.length-1)];out.push([i,Math.min(n,i+size)]);i+=size;}return out;}
   /** Balonları küçük, sıralı parçalarla çevirir. Her parça kendi istek kimliğiyle önbelleğe alınır (iptal sonrası tekrar iş yapılmaz);
    *  tam yanıt yalnızca bütün parçalar bitince döner. Önceki parçaların kaynak/çevirisi sonraki parçaya bağlam olarak verilir. */
-  async function translateProgressively({request,bubbles,translator,cache,expected,signal,onPartial,plan}){
+  async function translateProgressively({request,bubbles,translator,cache,expected,signal,onPartial,plan,expand=t=>t}){
     const ranges=chunkRanges(request.balloons.length,plan),translations=new Array(request.balloons.length).fill(null);
     const warnings=[],engines=[];let metrics=null;
     for(const [a,b] of ranges){abortIfNeeded(signal);
@@ -596,7 +596,7 @@
       for(let i=a;i<b;i++)translations[i]=r.translations[i-a];
       for(const w of r.warnings||[])if(!warnings.includes(w))warnings.push(w);
       engines.push(r.engine);metrics=r.metrics??metrics;
-      if(b<request.balloons.length)onPartial?.(bubbles.map((x,i)=>({...x,tr:translations[i],engine:r.engine.id})));}
+      if(b<request.balloons.length){const tr=expand(translations);onPartial?.(bubbles.map((x,i)=>({...x,tr:tr[i],engine:r.engine.id})));}}
     const engine=engines.at(-1),complete=engines.every(e=>e.id===engine.id&&e.model===engine.model&&e.version===engine.version);
     return {complete,full:{translations,engine,warnings,metrics}};
   }
@@ -607,6 +607,12 @@
     keyFor(img) {
       return imageKey(img.currentSrc || img.src, img.naturalWidth, img.naturalHeight);
     }
+    /** İki görsele yayılmış cümle: ham parçalar tek cümle çevrilir (önbellekli), Türkçesi parçalara bölünür. */
+    async translateJoined(texts){const {translator,cache,settings}=this.deps;
+      const request=Contract.normalizeRequest({balloons:[{id:'joined',text:Contract.prepareSource(Contract.joinSources(texts),settings.glossary)}],previous:[],glossary:settings.glossary,context:settings.storyContext});
+      const description=await translator.describe();const identity=Contract.cacheIdentity(description.engine,request);let r=await cache.get('tr',identity,description.engine.version);
+      if(!r){r=await translator.translate(request,undefined,description.engine);Contract.validate(r.translations,request,false);await cache.put('tr',Contract.cacheIdentity(r.engine,request),r,r.engine.version);}
+      return Contract.splitTranslation(r.translations[0],texts);}
     /** onPartial(result): çeviriler geldikçe sıralı balon dizisi; bekleyen balonlarda tr=null. */
     async process(img, signal, onPartial) {
       const timing={started:performance.now(),ocrMs:0,translationMs:0,ocrCacheHit:false};
@@ -636,20 +642,22 @@
         if(colors)bubbles=bubbles.map((b,i)=>colors[i]?{...b,bg:colors[i].bg,fg:colors[i].fg}:b);}
       if (bubbles.length === 0){this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return [];}
       const previous=this.deps.getContext?.(img)||[];
-      const request=Contract.normalizeRequest({balloons:bubbles.map(b=>({id:b.id,text:Contract.prepareSource(b.text,this.deps.settings.glossary)})),previous,glossary:this.deps.settings.glossary,context:this.deps.settings.storyContext});
+      // Birden çok balona bölünmüş cümle tek parça çevrilir, Türkçesi balonlara paylaştırılır ("IS IT JUST ME," + "OR HAS THE VP...").
+      const groups=Contract.continuationGroups(bubbles.map(b=>b.text)),expand=trs=>{const out=new Array(bubbles.length).fill(null);groups.forEach((g,k)=>{if(trs[k]==null)return;const parts=g.length>1?Contract.splitTranslation(trs[k],g.map(i=>bubbles[i].text)):[trs[k]];g.forEach((i,j)=>out[i]=parts[j]);});return out;};
+      const request=Contract.normalizeRequest({balloons:groups.map(g=>({id:bubbles[g[0]].id,text:Contract.prepareSource(Contract.joinSources(g.map(i=>bubbles[i].text)),this.deps.settings.glossary)})),previous,glossary:this.deps.settings.glossary,context:this.deps.settings.storyContext});
       const description=await translator.describe(signal);abortIfNeeded(signal);
       for(const warning of description.warnings)this.deps.onWarning?.(warning);
       const identity=Contract.cacheIdentity(description.engine,request),tver=description.engine.version;
       const trStart=performance.now();let response=await cache.get('tr',identity,tver);
       timing.translationCacheHits=response?bubbles.length:0;
-      if(!response){response=await translateProgressively({request,bubbles,translator,cache,expected:description.engine,signal,
+      if(!response){response=await translateProgressively({request,bubbles,translator,cache,expected:description.engine,signal,expand,
           onPartial:onPartial?(result)=>{abortIfNeeded(signal);if(timing.firstPartialMs==null)timing.firstPartialMs=performance.now()-timing.started;onPartial(result);}:null});
         abortIfNeeded(signal);
         // Yalnızca tüm balonlar aynı motorla çevrildiyse tam yanıt tam istek kimliğiyle önbelleğe girer; kısmi sonuç asla tam sayılmaz.
         if(response.complete){const actualIdentity=Contract.cacheIdentity(response.full.engine,request);await cache.put('tr',actualIdentity,response.full,response.full.engine.version);}
         response=response.full;}
       for(const warning of response.warnings||[])this.deps.onWarning?.(warning);
-      const result=bubbles.map((b,i)=>({...b,tr:response.translations[i],engine:response.engine.id}));
+      const expanded=expand(response.translations),result=bubbles.map((b,i)=>({...b,tr:expanded[i],engine:response.engine.id}));
       abortIfNeeded(signal);this.deps.onResult?.(img,result);timing.engine=response.engine;timing.providerMetrics=timing.translationCacheHits?null:response.metrics;
       timing.translationMs=performance.now()-trStart;this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return result;
     }
@@ -665,7 +673,30 @@
     let translator = new RealTranslator(settings);
     let pageContext=new WeakMap();let lastEngine='Henüz çeviri yapılmadı';const warnings=[];
     function contextFor(img){return [...document.images].filter(i=>i!==img&&(i.compareDocumentPosition(img)&Node.DOCUMENT_POSITION_FOLLOWING)&&pageContext.has(i)).slice(-3).flatMap(i=>pageContext.get(i)).slice(-12);}
-    const onResult=(img,result)=>{pageContext.set(img,result.map(b=>({source:b.text,translation:b.tr})));lastEngine=result[0]?.engine||lastEngine;};
+    const results=new WeakMap();
+    const onResult=(img,result)=>{results.set(img,result);pageContext.set(img,result.map(b=>({source:b.text,translation:b.tr})));lastEngine=result[0]?.engine||lastEngine;};
+    // --- Görsel sınırında bölünen cümleler (webtoon görselleri sabit yükseklikte dilimlenir; balon iki görsele yayılabilir) ---
+    const stitchCache=new Map(),stitching=new Set();
+    function docOrder(a,b){return a===b?0:a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1;}
+    /** İki görsel üst üste ve bitişik mi (aynı şeridin ardışık dilimleri). */
+    function adjacent(a,b){const r=a.getBoundingClientRect(),q=b.getBoundingClientRect();return r.height>0&&q.height>0&&Math.abs(q.top-r.bottom)<=24&&Math.min(r.right,q.right)-Math.max(r.left,q.left)>Math.min(r.width,q.width)*0.5;}
+    async function stitch(prevImg,img){
+      const A=results.get(prevImg),B=results.get(img);if(!A?.length||!B?.length)return;
+      const ga=Contract.continuationGroups(A.map(b=>b.text)).at(-1),gb=Contract.continuationGroups(B.map(b=>b.text))[0];
+      const p=A[ga.at(-1)],c=B[gb[0]];
+      // Yalnızca alttaki son balon ile üstteki ilk balon, sınıra yakınsa ve cümle açık kalmışsa.
+      if(p.box.y+p.box.h<0.6||c.box.y>0.4||!Contract.continues(p.text,c.text))return;
+      const parts=[...ga.map(i=>A[i]),...gb.map(i=>B[i])].slice(-5),texts=parts.map(b=>b.text),sig=generation+':'+JSON.stringify(texts);
+      let tr=stitchCache.get(sig);
+      if(!tr){if(stitching.has(sig))return;stitching.add(sig);const gen=generation;
+        try{tr=await pipeline.translateJoined(texts);}catch{return;}finally{stitching.delete(sig);}
+        if(gen!==generation)return;stitchCache.set(sig,tr);if(stitchCache.size>500)stitchCache.delete(stitchCache.keys().next().value);}
+      const byId=new Map(parts.map((b,i)=>[b.id,tr[i]]));
+      for(const [im,list] of [[prevImg,results.get(prevImg)],[img,results.get(img)]]){if(!list)continue;const next=list.map(b=>byId.has(b.id)?{...b,tr:byId.get(b.id)}:b);
+        results.set(im,next);pageContext.set(im,next.map(b=>({source:b.text,translation:b.tr})));if(completedElements.has(im)&&im.isConnected)overlay.render(im,next);}
+    }
+    function stitchAround(img){const list=watcher.tracked().map(t=>t.img).filter(i=>i.isConnected&&results.has(i)&&completedElements.has(i)).sort(docOrder),k=list.indexOf(img);if(k<0)return;
+      if(k>0&&adjacent(list[k-1],img))void stitch(list[k-1],img);if(k<list.length-1&&adjacent(img,list[k+1]))void stitch(img,list[k+1]);}
     const onWarning=message=>{if(!warnings.includes(message)){warnings.push(message);if(warnings.length>10)warnings.shift();}};
     const timings=[];const onTiming=t=>{timings.push(t);if(timings.length>100)timings.shift();};
     let pipeline = new Pipeline({ ocr, translator, cache, rtl: settings.readingDirection === "rtl", onTiming, settings, getContext:contextFor, onResult, onWarning });
@@ -737,7 +768,7 @@
           for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key&&!completedElements.has(t.img))overlay.render(t.img,partial);
         });
         if (gen !== generation || signal.aborted) return;
-        for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key){overlay.render(t.img,result);completedElements.add(t.img);}
+        for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key){overlay.render(t.img,result);completedElements.add(t.img);results.set(t.img,result);stitchAround(t.img);}
         finished.add(key);
         doneKeys.add(key);if(doneKeys.size>5000)doneKeys.delete(doneKeys.values().next().value);
       }).then((res) => {

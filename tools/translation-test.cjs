@@ -26,5 +26,17 @@ assert.deepEqual([...C.splitSentences('Wait... is that blood?! No way!')],['Wait
 assert.deepEqual([...C.splitSentences('"Stop!" he said')],['"Stop!"','he said']);
 assert.deepEqual([...C.splitSentences('What? !')],['What? !']);assert.deepEqual([...C.splitSentences('Mr. Kim is here. Dr. Lee too.')],['Mr. Kim is here.','Dr. Lee too.']);
 assert.deepEqual([...C.splitSentences('Wait, no. Stop!')],['Wait, no.','Stop!']);assert.deepEqual([...C.splitSentences('He is No. 1 here.')],['He is No. 1 here.']);assert.equal(C.prepareSource('I SAID NO. LEAVE.'),'I said no. Leave.');});
+await test('OCR birleşmeleri, kısaltmalar ve rütbe harfleri korunur',()=>{
+assert.equal(C.prepareSource('ALLI WANTED WAS...'),'All I wanted was...');assert.equal(C.prepareSource('TAXI DRIVER'),'Taxi driver');
+assert.equal(C.prepareSource('HAS THE VP UNDERGONE A CHANGE?'),'Has the VP undergone a change?');
+assert.equal(C.prepareSource("THEY SAY THERE'S A LEVEL A HERE."),"They say there's a level A here.");
+assert.equal(C.prepareSource('AN S-RANK HUNTER. ALRIGHT!'),'An S-rank hunter. All right!');assert.equal(C.prepareSource('IT IS FINE.'),'It is fine.');});
+await test('Balonlara bölünmüş cümle birleştirilir ve Türkçesi paylaştırılır',()=>{
+assert.equal(C.continuationGroups(['IS IT JUST ME,','OR HAS THE VP UNDERGONE A MIRACULOUS','TRANSFORMATION LATELY?','HUH','WHAT?']).map(g=>g.join('+')).join(' '),'0+1+2 3 4');
+assert.equal(C.continues('ALL I WANTED WAS...','...A SIMPLE LIFE'),true);assert.equal(C.continues('WAIT...','WHAT IS THAT?'),false);assert.equal(C.continues('HUH','WHAT?'),false);
+assert.equal(C.joinSources(['ALL I WANTED WAS...','...A SIMPLE, CAREFREE LIFE...']),'ALL I WANTED WAS A SIMPLE, CAREFREE LIFE...');
+const parts=C.splitTranslation('Bana mı öyle geliyor, yoksa başkan yardımcısı son zamanlarda mucizevi bir dönüşüm mü geçirdi?',['IS IT JUST ME,','OR HAS THE VP UNDERGONE A MIRACULOUS','TRANSFORMATION LATELY?']);
+assert.equal(parts.length,3);assert.equal(parts[0],'Bana mı öyle geliyor,');assert.equal(parts.join(' '),'Bana mı öyle geliyor, yoksa başkan yardımcısı son zamanlarda mucizevi bir dönüşüm mü geçirdi?');
+assert.equal(C.splitTranslation('Tamam.',['A B C,','D E F']).join('|'),'Tamam.|…');});
 fs.writeFileSync(path.join(__dirname,'translation-results.json'),JSON.stringify(tests,null,2));console.log('NOT: Protokol yanıtları gerçek Qwen kalite testi değildir.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
