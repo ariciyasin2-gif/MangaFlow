@@ -3,11 +3,18 @@
 - Sürüm adayıdır. Tüm manga siteleri, bağımsız Edge ve çok saatli oturumlar doğrulanmadı.
 - OCR İngilizce içindir; dikey Japonca desteklenmez. Tesseract balon/panel algılama modeli değildir. Yakın balonlar, çizim içi yazı ve parça sınırları hataya yol açabilir.
 - 24.000 piksel programatik test ve bir gerçek manga görselinin sınırlı grubu test edildi; geniş manga veri kümesi değildir.
+- Tek satırlık, OCR güveni 70'in altında ve en az üç harfli kelimelerden en fazla birini içeren metin balon sayılmaz; çizim gürültüsünü elemek için bu bilinçli bir ödünleşimdir. Düşük güvenle okunan `NO!`, `WHAT?!` gibi kısa gerçek balonlar da düşebilir. Harf oranı düşük satırlar (yalnızca sayı veya simge, ör. `100%`, `3:00`) metin sayılmaz. Bu eleme yalnızca sentetik test sayfalarında ölçüldü.
 - Qwen/Ollama bağlantısı 0.3.1'de gerçek Chrome'da doğrulandı; 1.5B model basit cümlelerde bile anlam hatası yapabilir. “Kaliteli” etiketi kalite garantisi değildir.
 - WebGPU Qwen'in gerçek denemesinde geçerli çıktı alınmadı. Ön bellek/donanım kontrolü başarılı çıkarım garantisi vermez; isteğe bağlıdır.
 - JSON, kimlik, sıra, sayı ve sözlük doğrulaması anlamsal halüsinasyonu kesin dışlamaz. Doğru sayının yazıyla çevrilmesi de reddedilebilir.
 - OPUS terim koruması çevre ifadeleri ayrı çevirebilir ve akıcılığı azaltabilir. Büyük harfli OCR'den otomatik özel ad kestirimi sınırlıdır; sözlük kullanın.
+- BÜYÜK HARFLİ metin çeviriden önce küçük harfe indirilip cümle başları büyütülür. Sözlükte olmayan adlar da küçülür (`STAY BEHIND ME, JINWOO!` → `Stay behind me, jinwoo!`) ve model bunları sıradan kelime gibi çevirebilir; `OK` gibi kısaltmalar `Ok` olur. Karakter ve yer adlarını sözlüğe ekleyin.
+- OPUS balonu cümle cümle çevirir; cümleler arasındaki bağlam (özne, zamir) modele verilmez. `MR.`, `DR.` gibi kısaltmalardan sonra cümle bölünür. Çok cümleli balonlarda çeviri süresi cümle sayısıyla artar.
+- Satır sonu tiresi birleştirmesi kekelemeyi ve kesik konuşmayı da birleştiriyor: `I- I DON'T KNOW` → `Ii don't know`, `WAIT- WHAT?` → `Waitwhat?`. Bilinen hatadır.
 - Önceki bağlam yalnızca tamamlanmış önceki görseller ve aynı istekteki önceki balonlardan alınır. Eksik bağlam uydurulmaz. OPUS modele önceki konuşmayı vermez.
+- OPUS modeli (~500 MB) tarayıcı oturumu başına bir kez yüklenir; geliştirme makinesinde 36–38 sn sürdü, daha yavaş cihazda daha uzun sürebilir. Bu sırada OCR sürer, çeviri bekler. Çeviri işi 180 sn zaman sınırını aşarsa worker kapatılır ve model bir sonraki istekte baştan yüklenir.
+- İptal edilen (kaydırılıp geçilen) görselin çevirisi modeli kapatmaz. Ancak OPUS çalışırken iptal mesajı worker'a iş bitene kadar ulaşmıyor; iptal edilen işin kalan cümleleri arka planda tamamlanır ve sıradaki görselin çevirisi o kadar gecikir. Bilinen hatadır; tarayıcı testindeki “İptal edilen çeviri kalan cümleleri bırakır” denetimi bu yüzden başarısızdır. OCR tarafında da iptal edilen görselin o anda okunan parçası bitene kadar sıradaki OCR bekleyebilir.
+- Aynı anda iki (hızlı profilde üç) görsel işlenir; OCR ve çeviri ayrı sıralarda yürür. Bunun bellek etkisi ölçülmedi.
 - Tam bitmap çözülür; OCR canvas'ı parçalansa da model/bitmap belleği önemlidir. 24 MB veri, 8192 px genişlik ve 180 milyon piksel sınırı vardır. GPU VRAM miktarı evrensel bir API ile ölçülmez; `deviceMemory` yaklaşık göstergedir.
 - Inpainting yoktur. Beyaz kaplama çizim veya renkli balonları örtebilir. Karmaşık CSS dönüşümleri ve her object-fit durumu doğrulanmadı. Manuel düzeltme Türkçe katmanla ve oturumla sınırlıdır.
 - IndexedDB site kökenindedir; önbellek temizliği mevcut siteyi etkiler. DOM/load olayı olmadan aynı URL'de sessiz sunucu değişimi sürekli sorgulanmaz.

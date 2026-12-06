@@ -11,6 +11,14 @@
 | Ollama / Qwen | Gerçek Chrome bağlantısı ve kısa çeviri isteği test edildi; 1.5B modelde anlam hataları gözlendi |
 | Tarayıcıda Qwen / WebGPU | Deneysel; gerçek denemede çıktı doğrulaması başarısız oldu. Tamamlanmış mod değildir |
 
+### Çeviri ve hız iyileştirmeleri (sürüm numarası değişmedi)
+
+- BÜYÜK HARFLİ manga yazısı çeviriden önce normal cümle düzenine çevrilir; satır sonunda tireyle bölünen kelimeler birleştirilir, yaygın OCR hataları (`|` → `I`, `0` → `O`) düzeltilir. Sözlükteki adların yazımı korunur.
+- OPUS-MT balonu cümle cümle çevirir; önceden balondaki cümlelerden biri sık sık kayboluyordu. Tarayıcı testindeki sentetik `OF COURSE I DID. / WE PROMIS- / ED, REMEMBER?` balonu uçtan uca “Tabii ki yaptım. Söz vermiştik, hatırladın mı?” olarak çevrildi.
+- Çizim çizgilerinden doğan tek satırlık, düşük güvenli sahte balonlar elenir. Geliştirme sırasında 4 sentetik test sayfasında sahte balon sayısı 9'dan 0'a indi, 16 gerçek balonun 15'i korundu; gerçek manga veri kümesinde ölçülmedi.
+- Görsel kaydırılıp geçildiğinde iptal edilen iş artık çeviri modelini kapatmaz; model yeniden yüklenmez. OCR ile çeviri ayrı sıralarda çalışır ve aynı anda iki (hızlı profilde üç) görsel işlenir.
+- **İlk yükleme maliyeti:** OPUS modeli tarayıcı oturumu başına bir kez yüklenir ve geliştirme makinesinde yaklaşık 36–38 sn sürdü. Yükleme ilk manga görseli görüldüğünde OCR ile paralel başlar. Model hazırken aynı makinede sayfa başına yaklaşık 7 sn (OCR ~3,8 sn + çeviri ~3,5 sn) ölçüldü; süre donanıma ve sayfadaki metin miktarına göre değişir.
+
 ## Hızlı başlangıç
 
 Node.js 24 ve npm gereklidir. Kaynağı klonlayıp proje klasöründe çalıştırın:
@@ -88,7 +96,7 @@ OCR kayıtları motorlardan bağımsızdır. Çeviri önbelleği model kimliği/
 
 ## Testler ve katkı
 
-`npm test` model indirmeden kuyruk, önbellek, çeviri sözleşmesi, global `fetch` alıcısı ve depo araçlarını sınar. `npm run test:assets` hazırlanmış tokenizer kimliklerini sınar.
+`npm test` model indirmeden kuyruk, önbellek, OCR satır birleştirme ve gürültü eleme, çeviri öncesi metin düzeltme, çeviri sözleşmesi, global `fetch` alıcısı ve depo araçlarını sınar. `npm run test:assets` hazırlanmış tokenizer kimliklerini sınar.
 
 Gerçek OCR/OPUS için varlıkları hazırladıktan sonra:
 

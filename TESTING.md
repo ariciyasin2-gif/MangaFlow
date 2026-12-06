@@ -8,7 +8,7 @@ npm test
 npm run check
 ```
 
-Model gerekmez. Gerçek çıkarım taklidi yapılmaz. Kuyruk, iptal, IndexedDB, gruplama, çeviri sözleşmesi, önbellek kimliği, yerel istemci izinleri ve asset araçları test edilir. HTTP yanıtı taklit eden testler **protokol testi** olarak adlandırılır.
+Model gerekmez. Gerçek çıkarım taklidi yapılmaz. Kuyruk, iptal, IndexedDB, gruplama, satır sonu tiresi birleştirme, çizim gürültüsü ve tek satırlık sahte balon eleme, BÜYÜK HARF metnin cümle düzenine çevrilmesi ve cümle bölme, Pipeline'ın çeviriye düzeltilmiş metni (sözlükteki ad yazımıyla) vermesi, çeviri sözleşmesi, önbellek kimliği, yerel istemci izinleri ve asset araçları test edilir. HTTP yanıtı taklit eden testler **protokol testi** olarak adlandırılır.
 
 ## Varlık / paket
 
@@ -28,7 +28,14 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-Ayrı geçici profilde gerçek Manifest V3, Tesseract WASM, OPUS, IndexedDB ve metin katmanı çalışır. Yerel HTTP test görselleri üretilir; 24.000 piksel OCR, kaydırma, iptal ve gezinme sınanır. Linux'ta Playwright sistem bağımlılıkları gerekebilir (`npx playwright install --with-deps chromium`).
+Ayrı geçici profilde gerçek Manifest V3, Tesseract WASM, OPUS, IndexedDB ve metin katmanı çalışır. Yerel HTTP test görselleri üretilir; 24.000 piksel OCR, kaydırma, iptal ve gezinme sınanır. Ek denetimler:
+
+- **İptalden sonra model yeniden yüklenmez:** model hazırken 24 cümlelik bir çeviri 800 ms sonra `{type:'engine',op:'cancel',requestId}` ile iptal edilir; ardından gelen kısa istek doğru çevrilmeli, motor durumunda “Model yükleniyor” görülmemeli ve soğuk yükleme süresinin yarısından kısa sürmelidir. Worker'ı iptalde sonlandıran eski davranışla bu denetim başarısız olur.
+- **İptal edilen çeviri kalan cümleleri bırakır:** aynı kısa istek, tek cümlelik sıcak çağrının 4 katından (en az 2 sn) kısa sürmelidir. Şu an **başarısızdır**: OPUS çalışırken iptal mesajı worker'a iş bitene kadar ulaşmıyor (bkz. [bilinen sınırlar](docs/LIMITATIONS.md)).
+- **Ön yükleme:** model hazırken `warmup` ve `warmupOcr` işlemleri hızlı ve hatasız döner.
+- **BÜYÜK HARF, tireli, iki cümleli balon:** testte çizilen `OF COURSE I DID. / WE PROMIS- / ED, REMEMBER?` balonu içerik betiği üzerinden OCR, satır birleştirme, metin düzeltme ve cümle cümle OPUS çevirisinden geçer; iki cümlenin de çevrildiği (“Tabii”, “Söz”) denetlenir. Görsel test sırasında üretilir; telifli görsel kullanılmaz.
+
+Tam koşu geliştirme makinesinde yaklaşık 70 sn sürdü; bunun ~37 sn'si ilk OPUS model yüklemesidir. Linux'ta Playwright sistem bağımlılıkları gerekebilir (`npx playwright install --with-deps chromium`).
 
 Ollama testi varsayılan kapalıdır. İsteğe bağlı örnek PowerShell:
 
