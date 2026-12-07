@@ -266,10 +266,12 @@
       const remote=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'availability'}).catch(()=>null);
       if(remote?.ok&&remote.result==='available')return {state:'available',where:'offscreen'};
       return {state:state==='unsupported'&&remote?.ok?remote.result:state};}
-    async describe(signal){const options=engineOptions(this.settings);if(this.settings.translationMode!=='chrome')return engine('describe',{options},signal);
+    // OPUS-MT'nin kimliği sabittir: motora sorulursa yanıt, çeviri sırasındaki işlerin (ve model yüklemesinin) arkasında bekler.
+    async identify(options,signal){return options.translationMode==='opus'?{engine:Contract.OPUS,warnings:[]}:engine('describe',{options},signal);}
+    async describe(signal){const options=engineOptions(this.settings);if(this.settings.translationMode!=='chrome')return this.identify(options,signal);
       const status=await this.chromeStatus();if(signal)abortIfNeeded(signal);this.where=status.where;
       if(status.state==='available')return {engine:this.chromeApi.engineInfo(),warnings:[]};
-      const d=await engine('describe',{options},signal);return {...d,warnings:[this.chromeApi?.fallbackMessage(status.state)||'Chrome yerleşik çeviri bu tarayıcıda yok; OPUS-MT kullanıldı.',...(d.warnings||[])]};}
+      const d=await this.identify(options,signal);return {...d,warnings:[this.chromeApi?.fallbackMessage(status.state)||'Chrome yerleşik çeviri bu tarayıcıda yok; OPUS-MT kullanıldı.',...(d.warnings||[])]};}
     async translate(request,signal,expected){const options=engineOptions(this.settings);
       if(expected?.id!=='chrome')return engine('translate',{request,options,expected},signal);
       try{if(this.where==='offscreen'){const r=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'translate',request});if(signal)abortIfNeeded(signal);if(!r?.ok)throw Error(r?.error||'Chrome çevirisi yanıt vermedi');return r.result;}
@@ -592,6 +594,8 @@
   }
   /** İlk parça küçük tutulur ki okuyucu ilk balonu hemen görsün; sonrakiler bağlamı korumak için sırayla çevrilir. */
   const CHUNK_PLAN=[2,4];
+  /** OPUS/Chrome: görünen görselde ilk 2 balon hemen, kalanı birlikte; henüz görünmeyende ara gösterim gerekmez, toplu çeviri daha hızlıdır. */
+  const planFor=(engineId,visible)=>engineId==='ollama'?CHUNK_PLAN:visible?[2,6]:[6];
   function chunkRanges(n,plan=CHUNK_PLAN){const out=[];let i=0,k=0;while(i<n){const size=plan[Math.min(k++,plan.length-1)];out.push([i,Math.min(n,i+size)]);i+=size;}return out;}
   /** Balonları küçük, sıralı parçalarla çevirir. Her parça kendi istek kimliğiyle önbelleğe alınır (iptal sonrası tekrar iş yapılmaz);
    *  tam yanıt yalnızca bütün parçalar bitince döner. Motorlar önceki konuşmayı kullanmaz; bu yüzden bağlam ne isteğe ne önbellek anahtarına girer. */
@@ -625,7 +629,7 @@
       if(!r){r=await translator.translate(request,undefined,description.engine);Contract.validate(r.translations,request);await cache.put('tr',Contract.cacheIdentity(r.engine,request),r,r.engine.version);}
       return Contract.splitTranslation(r.translations[0],texts);}
     /** onPartial(result): çeviriler geldikçe sıralı balon dizisi; bekleyen balonlarda tr=null. */
-    async process(img, signal, onPartial) {
+    async process(img, signal, onPartial, isVisible = () => true) {
       const timing={started:performance.now(),ocrMs:0,translationMs:0,ocrCacheHit:false};
       const { ocr, translator, cache } = this.deps;
       if(img.naturalWidth>8192||img.naturalWidth*img.naturalHeight>180000000)throw new PermanentError("Görsel güvenli bellek sınırını aşıyor");
@@ -660,7 +664,7 @@
       const identity=Contract.cacheIdentity(description.engine,request),tver=description.engine.version;
       const trStart=performance.now();let response=await cache.get('tr',identity,tver);
       timing.translationCacheHits=response?bubbles.length:0;
-      if(!response){response=await translateProgressively({request,bubbles,translator,cache,expected:description.engine,signal,expand,
+      if(!response){response=await translateProgressively({request,bubbles,translator,cache,expected:description.engine,signal,expand,plan:planFor(description.engine.id,isVisible()),
           onPartial:onPartial?(result)=>{abortIfNeeded(signal);if(timing.firstPartialMs==null)timing.firstPartialMs=performance.now()-timing.started;onPartial(result);}:null});
         abortIfNeeded(signal);
         // Yalnızca tüm balonlar aynı motorla çevrildiyse tam yanıt tam istek kimliğiyle önbelleğe girer; kısmi sonuç asla tam sayılmaz.
@@ -804,7 +808,7 @@
         const result = await pipeline.process(img, signal, (partial) => {
           if (gen !== generation || signal.aborted) return;
           for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key&&!completedElements.has(t.img))overlay.render(t.img,withPreview(t.img,partial));
-        });
+        }, () => watcher.tracked().some((t) => t.img === img && t.priority === 0));
         if (gen !== generation || signal.aborted) return;
         for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key){const shown=withPreview(t.img,result);overlay.render(t.img,shown);completedElements.add(t.img);results.set(t.img,shown);stitchAround(t.img);}
         finished.add(key);

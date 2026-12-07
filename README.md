@@ -12,7 +12,7 @@
 
 ### 0.4.0'daki değişiklikler
 
-- **Daha hızlı OPUS-MT ve OCR:** cümleler gruplar halinde çevrilir, yinelenen replikler yeniden çevrilmez, WASM birden çok iş parçacığı kullanır. 12 görsellik sentetik bölümde (Ryzen 5 3500U, 2'şer çalıştırma) toplam süre ~57 sn'den ~44 sn'ye, ilk balona kadar geçen ortalama süre ~6,0 sn'den ~4,5 sn'ye indi.
+- **Daha hızlı OPUS-MT ve OCR:** cümleler gruplar halinde çevrilir, yinelenen replikler yeniden çevrilmez, WASM birden çok iş parçacığı kullanır. 12 görsellik sentetik bölümde (Ryzen 5 3500U, en az 2'şer çalıştırma) toplam süre ~57 sn'den ~38 sn'ye indi. Görünen görselde ilk 2 balon hemen, kalanlar birlikte çevrilir; sıradaki görseller baştan toplu çevrilir.
 - **TranslateGemma 4B** aç/kapat anahtarı eklendi. İstenirse önce Chrome çevirisi gösterilir, TranslateGemma hazır olunca yerine geçer.
 - Bir balon doğrulanamazsa yalnızca o balon işaretlenir; görselin tamamı başarısız sayılmaz.
 - Sayı biçimleri (`1,000` → `1.000`), kelime sınırına duyarlı sözlük ve balon birleştirme kuralları düzeltildi.
