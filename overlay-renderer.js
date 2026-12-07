@@ -127,6 +127,11 @@
     }
     /** Çevirisi henüz gelmemiş (tr boş) balonlar çizilmez; aşamalı gösterimde aynı görsel çeviriler geldikçe yeniden çizilir. */
     render(img, bubbles) {
+      // Yeni çeviri gelince kullanıcının düzeltmesi korunur; düzenleme sürüyorsa yeni çeviri düzenleme bitince çizilir.
+      const old = this.layers.get(img), known = new Set(old?.bubbles.map((b) => b.id));
+      if (old?.spans.some((d) => d.dataset.editing)) { old.next = bubbles; return; }
+      const edits = new Map((old?.bubbles || []).filter((b) => b.edited).map((b) => [b.id, b.tr]));
+      if (edits.size) bubbles = bubbles.map((b) => edits.has(b.id) ? { ...b, tr: edits.get(b.id), edited: true, issue: null } : b);
       this.remove(img);
       bubbles = bubbles.filter((b) => typeof b.tr === "string" && b.tr);
       if (bubbles.length === 0 || !img.isConnected) return;
@@ -165,14 +170,14 @@
         Object.assign(t.style, { display: "block", font: "inherit", color: "inherit", lineHeight: "inherit", letterSpacing: "inherit", textAlign: "center", overflowWrap: "break-word", hyphens: "manual", textWrap: "balance", outline: "none", whiteSpace: "pre-wrap" });
         t.textContent = b.tr;
         d.appendChild(t);
-        // Düşük güvenli OCR: kesikli çerçeve yerine köşede küçük turuncu nokta.
-        if (b.confidence < 65) { const dot = document.createElement("span"); dot.style.all = "initial"; Object.assign(dot.style, { position: "absolute", top: "3px", right: "3px", width: "6px", height: "6px", borderRadius: "50%", background: "#f59e0b", boxShadow: "0 0 0 1.5px " + snap(b.bg) }); dot.title = "OCR emin değil; metin hatalı olabilir"; d.appendChild(dot); }
+        // Düşük güvenli OCR veya şüpheli çeviri (sayı/ad farklı): kesikli çerçeve yerine köşede küçük turuncu nokta.
+        if (b.confidence < 65 || b.issue) { const dot = document.createElement("span"); dot.style.all = "initial"; Object.assign(dot.style, { position: "absolute", top: "3px", right: "3px", width: "6px", height: "6px", borderRadius: "50%", background: "#f59e0b", boxShadow: "0 0 0 1.5px " + snap(b.bg) }); dot.title = b.issue ? "Çeviriyi kontrol edin: " + b.issue : "OCR emin değil; metin hatalı olabilir"; d.appendChild(dot); }
         d.addEventListener("mouseenter", () => { if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow + ", 0 0 0 2px #8b5cf6aa"; });
         d.addEventListener("mouseleave", () => { if (!d.dataset.editing) d.style.boxShadow = d.dataset.glow; });
         d.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); this.edit(d, t, b); });
         el.appendChild(d);
         // Yumuşak belirme (yalnızca saydamlık: konum/boyut değişmez).
-        if (!REDUCED_MOTION && d.animate) d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
+        if (!REDUCED_MOTION && d.animate && !known.has(b.id)) d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
         return d;
       });
       this.host.appendChild(el);
@@ -196,9 +201,10 @@
         for (const k of ["keyup", "keypress", "input"]) t.removeEventListener(k, stop, true);
         t.contentEditable = "false"; delete d.dataset.editing; d.style.boxShadow = d.dataset.glow;
         const text = t.textContent.trim();
-        if (save && text) { b.tr = text; t.textContent = text; } else t.textContent = before;
+        if (save && text) { if (text !== before) b.edited = true; b.tr = text; t.textContent = text; } else t.textContent = before;
         const l = [...this.layers.values()].find((x) => x.el === d.parentElement);
-        if (l) { l.lastW = -1; this.position(l); }
+        if (l?.next) { const next = l.next; l.next = null; this.render(l.img, next); }
+        else if (l) { l.lastW = -1; this.position(l); }
       };
       const key = (e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); finish(false); } else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); finish(true); } };
       const blur = () => finish(true);

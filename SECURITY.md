@@ -1,6 +1,6 @@
 # Güvenlik
 
-Bu proje sürüm adayıdır; güvenlik veya kararlılık garantisi sunulmaz. En güncel kaynak dalı incelenir; belirli bir düzeltme süresi taahhüt edilmez.
+Güvenlik veya kararlılık garantisi sunulmaz. En güncel kaynak dalı incelenir; belirli bir düzeltme süresi taahhüt edilmez.
 
 ## Bildirim
 

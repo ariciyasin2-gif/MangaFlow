@@ -13,7 +13,7 @@ Hata düzeltmeleri, OCR/balon gruplama, Türkçe çeviri değerlendirmesi, eriş
 - `vendor/`, `models/`, `node_modules/`, `.cache/`, `dist/`, gerçek tarayıcı profilleri ve kişisel günlükleri commit etmeyin.
 - Kullanıcı görsellerini/metinlerini izinsiz uzak servise göndermeyin. Ollama kullanıcı etkinleştirmeden bağlanmamalıdır. Loopback, CORS ve iptal sınırlarını koruyun.
 - Sahte OCR/çeviri yanıtlarını gerçek model sonucu diye sunmayın. Protokol mock testlerini ayrı adlandırın.
-- Sözlük, bağlam, istem, model sürümü veya decode davranışı değişiyorsa önbellek kimliğini de değerlendirin. İstem değişiminde `PROMPT_VERSION` güncelleyin.
+- Sözlük, istem, model sürümü veya decode davranışı değişiyorsa önbellek kimliğini de değerlendirin. İstem değişiminde `PROMPT_VERSION` güncelleyin.
 - Konuşma sayısı, sıra, isim ve sayı korumasını test edin. Bu kontroller anlamsal doğruluk kanıtı değildir; gerekirse insan değerlendirmesi ekleyin.
 - Varlık sürümü değiştirirken `tools/assets.lock.json`, paket kilidi, lisans bildirimleri ve gerçek motor testlerini birlikte güncelleyin. Yeni SHA-256 değerini yalnızca indirdiğiniz rastgele dosyadan kabul etmeyin; resmî kaynak/sürüm ve dönüşüm adımlarını inceleyin.
 - Telifli manga sayfalarını, kişisel içerikleri veya erişim engeli aşan çözümleri eklemeyin. Test görsellerini programatik üretin veya açık lisans/izinle kullanın.
