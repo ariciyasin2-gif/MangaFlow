@@ -1,0 +1,41 @@
+name: Sürüm paketi
+# Yayınlanan sürüme, etiketteki koddan derlenen eklenti ZIP'ini ekler. Var olan dosyanın üzerine yazmaz.
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Sürüm etiketine geç
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          TAG="${RELEASE_TAG:-v$(node -p "require('./package.json').version")}"
+          git checkout --detach "refs/tags/$TAG"
+          test "$TAG" = "v$(node -p "require('./package.json').version")"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run assets:install
+      - run: npm run test:assets
+      - run: npm run build
+      - name: ZIP'i sürüme ekle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/*.zip dist/*.sha256 --repo "$GITHUB_REPOSITORY"
