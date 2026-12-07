@@ -2,6 +2,8 @@
 
 İngilizce manga ve webtoon görsellerindeki metni PaddleOCR (PP-OCR) ile okuyup Türkçeye çeviren Chrome/Edge Manifest V3 eklentisi. Metin okuma ve çeviri bu bilgisayarda yapılır.
 
+> Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
+
 **Sürüm: 0.4.0.** Genel çeviri kalitesi ve tüm manga sitelerinde kararlılık garanti edilmez.
 
 | Çeviri motoru | Durum |
