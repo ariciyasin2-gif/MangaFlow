@@ -2,9 +2,12 @@ import './translation-contract.js';
 import './chrome-translator.js';
 const C = globalThis.MangaFlowTranslation;
 // Toplu istek sınırı: kaynak ve çeviri birlikte 2048 token'lık bağlama rahat sığmalı.
-const GEMMA_REVISION = '-batch1', GEMMA_BATCH_CHARS = 1200;
+const GEMMA_REVISION = '-batch2-memo-idioms1', GEMMA_BATCH_CHARS = 1200;
+// Yalnızca bütün replik eşleşir; cümle içindeki gerçek/literal kullanıma dokunulmaz.
+const IDIOMS = new Map([["i'm all ears", 'Seni dinliyorum.'], ['long time no see', 'Uzun zamandır görüşmüyoruz!'], ["you're pulling my leg", 'Benimle dalga geçiyorsun!']]);
+const idiomKey = text => text.trim().toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/g, '').trim();
 export class OllamaClient {
-  constructor(fetcher = (...args) => globalThis.fetch(...args)) { this.fetcher = fetcher; }
+  constructor(fetcher = (...args) => globalThis.fetch(...args)) { this.fetcher = fetcher; this.memo = new Map(); }
   async json(endpoint, path, body, signal) {
     const timeout = AbortSignal.timeout(body ? 180000 : 5000);
     let response;
@@ -31,11 +34,18 @@ export class OllamaClient {
   /** TranslateGemma: balonlar tek istekte, satır satır çevrilir (istem bir kez okunur). Satır sayısı tutmazsa hepsi, doğrulanamayan
    *  satır varsa yalnızca o balon ayrıca çevrilir. Ad/sözlük koruması Chrome çevirisiyle ortaktır (translateBalloon). */
   async translateGemma(request, o, engine, started, signal) {
-    const metrics = { loadMs: 0, evalMs: 0 }, dictionary = C.protectedGlossary(request), out = [];
+    const metrics = { loadMs: 0, evalMs: 0, memoHits: 0, idiomHits: 0, requests: 0 }, dictionary = C.protectedGlossary(request), out = [];
     const ask = async text => {
+      if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError');
+      const key = JSON.stringify([engine.version, text]);
+      if (this.memo.has(key)) { metrics.memoHits++; return this.memo.get(key); }
+      metrics.requests++;
       const reply = await this.json(o.ollamaEndpoint, '/api/chat', { model: o.ollamaModel, stream: false, messages: [{ role: 'user', content: C.gemmaPrompt(text) }], keep_alive: '5m', options: { temperature: 0, seed: 42, num_ctx: 2048, num_predict: 512 } }, signal);
       metrics.loadMs += (reply.load_duration || 0) / 1e6; metrics.evalMs += (reply.eval_duration || 0) / 1e6;
-      return { text: String(reply.message?.content || ''), cut: reply.done === false || reply.done_reason === 'length' };
+      const result = { text: String(reply.message?.content || ''), cut: reply.done === false || reply.done_reason === 'length' };
+      if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError');
+      if (!result.cut && result.text.trim() && result.text.length <= 12000) { this.memo.set(key, result); if (this.memo.size > 256) this.memo.delete(this.memo.keys().next().value); }
+      return result;
     };
     const model = { translate: async text => {
       const reply = await ask(text);
@@ -44,7 +54,7 @@ export class OllamaClient {
     } };
     const sources = request.balloons.map(b => b.text.replace(/\s+/g, ' '));
     let lines = [];
-    if (sources.length > 1 && sources.join('\n').length <= GEMMA_BATCH_CHARS) {
+    if (sources.length > 1 && !sources.some(s => IDIOMS.has(idiomKey(s))) && sources.join('\n').length <= GEMMA_BATCH_CHARS) {
       const reply = await ask(sources.join('\n'));
       lines = reply.cut ? [] : reply.text.split(/\n+/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
       if (lines.length !== sources.length) lines = [];
@@ -53,6 +63,8 @@ export class OllamaClient {
     const helper = new globalThis.MangaFlowChrome.ChromeBuiltinTranslator({});
     for (const [i, balloon] of request.balloons.entries()) {
       if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError');
+      const idiom = IDIOMS.get(idiomKey(balloon.text));
+      if (idiom && !C.terms(balloon.text, dictionary).length && valid(idiom, balloon)) { metrics.idiomHits++; out.push(idiom); continue; }
       out.push(lines[i] && valid(lines[i], balloon) ? lines[i] : await helper.translateBalloon(model, balloon, request, dictionary, signal));
     }
     return { translations: C.settle(out, request), engine, warnings: [], metrics: { elapsedMs: performance.now() - started, ...metrics } };

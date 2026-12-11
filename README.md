@@ -1,16 +1,23 @@
 # MangaFlow
 
-İngilizce manga ve webtoon görsellerindeki metni PaddleOCR (PP-OCR) ile okuyup Türkçeye çeviren Chrome/Edge Manifest V3 eklentisi. Metin okuma ve çeviri bu bilgisayarda yapılır.
+İngilizce manga ve webtoon görsellerindeki metni PaddleOCR (PP-OCR) ile okuyup Türkçeye çeviren Chrome/Edge Manifest V3 eklentisi. OCR ve varsayılan OPUS-MT çevirisi cihazda çalışır. Claude API isteğe bağlı bir bulut seçeneğidir.
 
 > Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
 
-**Sürüm: 0.4.0.** Genel çeviri kalitesi ve tüm manga sitelerinde kararlılık garanti edilmez.
+**Sürüm 0.4.2.** [Değişiklikler](DEVAM_NOTLARI.md) · [Hazır kurulum paketi](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.2)
 
 | Çeviri motoru | Durum |
 |---|---|
 | **OPUS-MT** | **Önerilen**, varsayılan. Paketin içindedir, ek kurulum gerekmez |
 | Chrome çevirisi | Alternatif. Chrome 138+ yerleşik çevirisi; daha az bellek kullanır |
 | TranslateGemma 4B | Deneysel. Ollama ve ~3,3 GB model gerekir; yavaştır |
+| Claude API | İsteğe bağlı. Kendi API anahtarınızla çalışır ve kullanım ücretlidir |
+
+### 0.4.2'deki değişiklikler
+
+- **Genel çeviri → Aç / Kapat** tüm sekmelerde çeviriyi durdurur veya yeniden başlatır. Kapatınca çeviri kutuları kaldırılır, ayarlar ve önbellek korunur.
+- **TranslateGemma** için ayrı aç/kapat düğmesi, tekrar eden replikler için bellek önbelleği ve üç tam deyim karşılığı eklendi.
+- **Claude API** sınamasında bağlantı hatası gösterilir. OPUS-MT'ye geri dönüş kullanıcı seçimine bağlıdır.
 
 ### 0.4.0'daki değişiklikler
 
@@ -33,7 +40,7 @@
 
 ## Kolay kurulum (Node.js gerekmez)
 
-1. [Releases](https://github.com/ariciyasin2-gif/MangaFlow/releases/latest) sayfasından **`MangaFlow-0.4.0.zip`** dosyasını indirin (~400 MB; OCR ve çeviri modelleri içindedir, eklenti çalışırken internetten model indirmez).
+1. [0.4.2 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.2) **`MangaFlow-0.4.2.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
 2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaFlow`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
 3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
 4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
@@ -44,11 +51,11 @@
 
 Menüde **Çeviri motoru → Claude (kendi API anahtarınla)** seçilebilir. Claude balonları kırpılmış görüntüleriyle birlikte görür: süslü yazıdaki OCR hatalarını düzeltir, deyimleri anlamına göre çevirir, konuşmanın tonunu ve sen/siz kullanımını korur.
 
-1. [console.anthropic.com](https://console.anthropic.com) adresinde hesap açın (claude.ai aboneliğinden ayrıdır; abonelik bu iş için kullanılamaz) ve birkaç dolar bakiye yükleyin.
+1. API hesabınızı ve kullanım bakiyenizi [Claude Platform](https://platform.claude.com/) üzerinden kontrol edin.
 2. **API Keys** bölümünden anahtar oluşturun, MangaFlow menüsündeki alana yapıştırıp **Kaydet ve sına**'ya tıklayın.
-3. Model: **Haiku 5.5** hızlı ve ucuzdur (bölüm başına yaklaşık 1–2 sent, tahmini); Sonnet 5.5 ve Opus 5.5 daha iyi ama daha pahalıdır.
+3. Modeli menüden seçin. Maliyet model, metin ve görsel miktarına bağlıdır.
 
-Bu mod açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir. Anahtar yalnızca tarayıcınızda saklanır ve sayfaya hiç verilmez. Claude hata verirse (bakiye bitti, internet yok) o görsel otomatik olarak OPUS-MT ile çevrilir.
+Bu mod açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir. API anahtarını MangaFlow ayarlarına girin. Claude hata verirse OPUS-MT ancak **OPUS-MT'ye dönüşe izin ver** seçiliyken devreye girer.
 
 Görseller başka bir alan adından geliyorsa menüde **Görsel sunucusuna izin ver ve çevir** düğmesi çıkar. 8 GB RAM yeterlidir; okurken gereksiz sekmeleri kapatmak akıcılığı artırır.
 
@@ -68,7 +75,7 @@ npm run build
 
 `assets:install` paket içi WASM dosyalarını, PP-OCR ve OPUS modellerini hazırlar. Yaklaşık 600 MB veri indirir; kullanılan npm paketleri kilitlidir, indirmeler boyut/SHA-256 kontrolünden geçer. İndirmeler **geliştirme/paket hazırlama** sırasında yapılır. Çalışan eklenti uzaktan JavaScript veya model yüklemez. Node/npm yalnızca geliştirici kurulumunda gerekir.
 
-`dist/MangaFlow-0.4.0.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. ZIP doğrudan yüklenmez. Manga bölümünde araç çubuğundaki MangaFlow simgesinden etkinleştirin. `popup.html` dosyasını doğrudan açmayın.
+`dist/MangaFlow-0.4.2.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki MangaFlow simgesinden etkinleştirin.
 
 Sayfa ve gerekiyorsa görsel CDN'i için izin verin. Ardından **Geçerli sayfayı çevir** veya otomatik çeviriyi kullanın. Orijinal/Türkçe geçişi, yazı boyutu ve RTL/LTR okuma yönü vardır. Katmana çift tıklayarak oturumluk Türkçe düzeltme yapılabilir.
 

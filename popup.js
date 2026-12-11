@@ -44,6 +44,7 @@ const DEFAULT_SETTINGS = {
   debugMock: false
 };
 const KEY = "mangaflow.settings";
+const ENABLED_KEY = "mangaflow.enabled";
 function sanitizeSettings(raw) {
   const s = { ...DEFAULT_SETTINGS, ...raw ?? {} };
   s.fontScale = Math.min(1.6, Math.max(0.6, Number(s.fontScale) || 1));
@@ -66,6 +67,8 @@ async function saveSettings(patch) {
 const $ = (id) => document.getElementById(id);
 let tabId;
 let timer;
+let globalEnabled = null;
+let globalBusy = false;
 async function send(msg) {
   if (tabId === void 0) return { ok: false, error: "Sekme bulunamadı" };
   try {
@@ -75,11 +78,13 @@ async function send(msg) {
   }
 }
 function render(status) {
-  $("badge").textContent = status ? "Açık" : "Kapalı";
-  $("badge").classList.toggle("on", !!status);
-  $("controls").hidden = !status;
-  $("welcome").hidden = !!status;
-  if (!status) return;
+  const active = globalEnabled === true && !!status;
+  $("badge").hidden = globalEnabled !== true;
+  $("badge").textContent = active ? "Bu sayfada açık" : "Bu sayfada kapalı";
+  $("badge").classList.toggle("on", active);
+  $("controls").hidden = !active;
+  $("welcome").hidden = globalEnabled !== true || active;
+  if (!active) return;
   const s = status.settings;
   renderTranslationSettings(s);
   $("auto").checked = s.autoTranslate;
@@ -127,8 +132,43 @@ function renderProgress(status) {
   if (missing.length) $("grantNeededText").textContent = "Görseller " + missing.map((o) => new URL(o).host).join(", ") + " adresinden geliyor; okumak için izin gerekiyor.";
 }
 async function refresh() {
+  if (globalEnabled !== true) {
+    render(null);
+    return;
+  }
   const r = await send({ type: "getStatus" });
   render(r.ok ? r.status : null);
+}
+function renderGlobalState() {
+  const button = $("globalToggle");
+  const enabled = globalEnabled === true;
+  button.disabled = globalEnabled === null || globalBusy;
+  button.setAttribute("aria-pressed", String(enabled));
+  button.textContent = globalBusy ? "Bekleyin…" : enabled ? "Kapat" : "Aç";
+  let label = "Ayar yükleniyor…";
+  if (globalEnabled !== null) label = enabled ? "Tüm sitelerde açık" : "Tüm sitelerde kapalı";
+  $("globalState").textContent = label;
+  if (!enabled) render(null);
+}
+async function toggleGlobal() {
+  if (globalBusy || globalEnabled === null) return;
+  globalBusy = true;
+  $("globalError").hidden = true;
+  renderGlobalState();
+  try {
+    const reply = await chrome.runtime.sendMessage({ type: "setGlobalEnabled", enabled: !globalEnabled });
+    if (!reply?.ok || typeof reply.enabled !== "boolean") {
+      throw Error(reply?.error || "Eklenti yanıt vermedi.");
+    }
+    globalEnabled = reply.enabled;
+    await refresh();
+  } catch (error) {
+    $("globalError").textContent = `MangaFlow ayarı değiştirilemedi. ${error.message}`;
+    $("globalError").hidden = false;
+  } finally {
+    globalBusy = false;
+    renderGlobalState();
+  }
 }
 async function change(patch) {
   try {
@@ -172,7 +212,11 @@ function renderTranslationSettings(s){
  if(active!==$('ollamaEndpoint'))$('ollamaEndpoint').value=s.ollamaEndpoint;
  if(active!==$('glossary'))$('glossary').value=Object.entries(s.glossary||{}).map(([a,b])=>a+' = '+b).join('\n');
  $('quickPreview').checked=s.quickPreview!==false;$('allowOpusFallback').checked=s.allowOpusFallback;
- for(const id of ['quickPreview','allowOpusFallback'])$(id).closest('label').hidden=!gemmaOn;
+ $('quickPreview').closest('label').hidden=!gemmaOn;
+ $('allowOpusFallback').closest('label').hidden=!gemmaOn&&s.translationMode!=='claude';
+ $('toggleGemma').disabled=gemmaBusy;
+ $('toggleGemma').textContent=gemmaBusy?'Kontrol ediliyor…':gemmaOn?"TranslateGemma'yı kapat":"TranslateGemma'yı aç";
+ $('toggleGemma').setAttribute('aria-pressed',String(gemmaOn));
  $('testOllama').disabled=!s.ollamaEnabled;
  const usable=!['unsupported','unavailable'].includes(chromeState);
  $('translationMode').querySelector('[value="chrome"]').disabled=!usable&&s.translationMode!=='chrome';
@@ -191,15 +235,15 @@ async function prepareChrome(){if(!chromeTranslator||preparing)return;preparing=
 let gemmaBusy=false;
 async function toggleGemma(on){if(gemmaBusy)return;gemmaBusy=true;const box=$('gemmaEnabled'),note=$('gemmaNote');box.disabled=true;let before=null;
  try{
-  if(!on){const s=await loadSettings();const mode=s.modeBeforeGemma==='chrome'?'chrome':'opus';await change({ollamaEnabled:false,translationMode:mode});note.textContent='TranslateGemma kapalı. '+ENGINE_NAMES[mode]+' kullanılıyor.';return;}
+  if(!on){const s=await loadSettings();const mode=['chrome','claude'].includes(s.modeBeforeGemma)?s.modeBeforeGemma:'opus';if(!await change({ollamaEnabled:false,translationMode:mode}))throw Error('Motor ayarı kaydedilemedi.');note.textContent='TranslateGemma kapalı. '+ENGINE_NAMES[mode]+' kullanılıyor.';return;}
   // İzin isteği kullanıcı tıklamasına bağlıdır; öncesinde await olmamalı.
   const endpoint=globalThis.MangaFlowTranslation.options({ollamaEndpoint:$('ollamaEndpoint').value}).ollamaEndpoint;
   if(!await chrome.permissions.request({origins:[endpoint+'/*']}))throw Error('Yerel Ollama izni verilmedi.');
   note.textContent='Ollama ve TranslateGemma kontrol ediliyor…';
-  const s=await loadSettings();before={ollamaEnabled:s.ollamaEnabled,ollamaEndpoint:s.ollamaEndpoint};
+  const s=await loadSettings();before={ollamaEnabled:s.ollamaEnabled,ollamaEndpoint:s.ollamaEndpoint,translationMode:s.translationMode,modeBeforeGemma:s.modeBeforeGemma};
   await saveSettings({ollamaEnabled:true,ollamaEndpoint:endpoint});
   const r=await chrome.runtime.sendMessage({type:'ollamaProbe'});if(!r?.ok)throw Error(r?.error||'Ollama yanıt vermedi.');
-  before=null;await change({translationMode:'ollama',modeBeforeGemma:s.translationMode==='chrome'?'chrome':'opus'});
+  if(!await change({translationMode:'ollama',modeBeforeGemma:s.translationMode==='ollama'?s.modeBeforeGemma:['chrome','claude'].includes(s.translationMode)?s.translationMode:'opus'}))throw Error('Motor ayarı kaydedilemedi.');before=null;
   note.textContent='TranslateGemma açık. İlk çeviride model belleğe yüklenir; bu biraz sürebilir.';
  }catch(e){if(before)await saveSettings(before).catch(()=>{});note.textContent='TranslateGemma açılamadı: '+(e.message||e)+' Önceki çeviri motoru korunuyor.';}
  finally{gemmaBusy=false;box.disabled=false;renderTranslationSettings(await loadSettings());}}
@@ -211,14 +255,31 @@ async function saveClaude(){const typed=$('claudeKey').value.trim();
   const granted=await chrome.permissions.request({origins:[CLAUDE_ORIGIN]});if(!granted){$('claudeNote').textContent='Claude API için erişim izni verilmedi.';return;}
   if(typed&&!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(typed)){$('claudeNote').textContent='Bu bir Claude API anahtarına benzemiyor (sk-ant- ile başlamalı).';return;}
   if(typed)await chrome.storage.local.set({[CLAUDE_KEY]:typed});if(!await renderClaudeKey()){$('claudeNote').textContent='Önce API anahtarını yapıştırın.';return;}
-  await change({translationMode:'claude',ollamaEnabled:false,claudeModel:$('claudeModel').value});$('saveClaude').disabled=true;$('claudeNote').textContent='Claude sınanıyor…';
-  try{const r=await chrome.runtime.sendMessage({type:'claudeProbe'});$('claudeNote').textContent=r.ok?'Claude hazır ('+r.result.model+'). Deneme: “I\'m all ears.” → “'+r.result.sample+'”. Yeni görseller Claude ile çevrilir.':r.error;}
-  catch(e){$('claudeNote').textContent=e.message;}finally{$('saveClaude').disabled=false;}}
+  await saveSettings({claudeModel:$('claudeModel').value});$('saveClaude').disabled=true;$('claudeNote').textContent='Anahtar kaydedildi. Claude bağlantısı sınanıyor…';
+  try{const r=await chrome.runtime.sendMessage({type:'claudeProbe'});if(!r?.ok||!r.result?.sample)throw Error(r?.error||'Claude kullanılabilir bir çeviri döndürmedi.');
+    if(!await change({translationMode:'claude',ollamaEnabled:false,claudeModel:r.result.model}))throw Error('Motor ayarı kaydedilemedi.');
+    $('claudeNote').textContent='Claude hazır ('+r.result.model+'). Deneme: “I\'m all ears.” → “'+r.result.sample+'”. Yeni görseller Claude ile çevrilir.';}
+  catch(e){$('claudeNote').textContent='Anahtar kayıtlı; bağlantı doğrulanamadı: '+e.message;}finally{$('saveClaude').disabled=false;}}
 async function removeClaude(){await chrome.storage.local.remove(CLAUDE_KEY);await renderClaudeKey();await change({translationMode:'opus'});$('claudeNote').textContent='Anahtar silindi; OPUS-MT kullanılıyor.';}
 async function modeWithoutOllama(){const m=(await loadSettings()).translationMode;return m==='ollama'?'opus':m;}
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab?.id;
+  $("globalToggle").addEventListener("click", () => void toggleGlobal());
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[ENABLED_KEY]) return;
+    globalEnabled = changes[ENABLED_KEY].newValue !== false;
+    renderGlobalState();
+    void refresh();
+  });
+  try {
+    globalEnabled = (await chrome.storage.local.get(ENABLED_KEY))[ENABLED_KEY] !== false;
+    renderGlobalState();
+  } catch {
+    $("globalState").textContent = "Genel ayar okunamadı";
+    $("globalError").textContent = "MangaFlow penceresini yeniden açıp deneyin.";
+    $("globalError").hidden = false;
+  }
   $("activate").addEventListener("click", () => void activate().catch(e=>{$("permNote").textContent=e.message;}));
   $("translateNow").addEventListener("click", async () => {
     const r = await send({ type: "translateNow" });
@@ -245,6 +306,7 @@ async function init() {
   $('saveTranslationContext').addEventListener('click',()=>void change({glossary:$('glossary').value}));
   $('quickPreview').addEventListener('change',e=>void change({quickPreview:e.target.checked}));
   $('gemmaEnabled').addEventListener('change',e=>void toggleGemma(e.target.checked));
+  $('toggleGemma').addEventListener('click',()=>void toggleGemma(!$('gemmaEnabled').checked));
   $('saveClaude').addEventListener('click',()=>void saveClaude());$('removeClaude').addEventListener('click',()=>void removeClaude());
   $('claudeModel').addEventListener('change',e=>void change({claudeModel:e.target.value}));void renderClaudeKey();
   $('prepareChrome').addEventListener('click',()=>void prepareChrome());

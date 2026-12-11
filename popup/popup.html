@@ -17,10 +17,21 @@
         </div>
         <div><h1>MangaFlow</h1><p class="sub">Manga çevirmeni · EN → TR</p></div>
       </div>
-      <span id="badge" class="badge">Kapalı</span>
+      <span id="badge" class="badge" hidden>Bu sayfada kapalı</span>
     </header>
 
-    <section id="welcome" class="card hero">
+    <section class="card global-control" aria-label="MangaFlow genel ayarı">
+      <div class="global-control-row">
+        <div>
+          <strong>Genel çeviri</strong>
+          <p id="globalState" class="note" aria-live="polite">Ayar yükleniyor…</p>
+        </div>
+        <button id="globalToggle" class="btn soft" type="button" aria-label="MangaFlow tüm sitelerde" aria-pressed="false" disabled>Aç</button>
+      </div>
+      <p id="globalError" class="warn" role="alert" hidden></p>
+    </section>
+
+    <section id="welcome" class="card hero" hidden>
       <div class="hero-art" aria-hidden="true">
         <svg viewBox="0 0 48 48" width="44" height="44"><rect x="6" y="6" width="36" height="36" rx="10" fill="currentColor" opacity=".14"/><path d="M15 17h18M15 23h12M15 29h15" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="35" cy="33" r="7" fill="currentColor"/><path d="m32 33 2.2 2.2L38.4 31" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
@@ -78,7 +89,7 @@
         <button id="prepareChrome" class="btn soft block">Chrome çevirisini hazırla</button>
         <p id="chromeNote" class="note info" aria-live="polite">Chrome yerleşik çeviri kontrol ediliyor. Çeviri bu bilgisayarda yapılır; konuşma metni çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir.</p>
         <div id="claudeBox" class="claude" hidden>
-          <p class="note">İsteğe bağlı. Açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir; ücret API hesabınızdan düşer (Haiku ile bölüm başına yaklaşık 1–2 sent). Claude hata verirse OPUS-MT kullanılır.</p>
+          <p class="note">İsteğe bağlı. Açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir; ücret API hesabınızdan düşer. Tutar model ve içeriğe bağlıdır. OPUS-MT'ye dönüş yalnızca aşağıdaki seçeneğe izin verirseniz yapılır.</p>
           <label class="field">API anahtarı<input id="claudeKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." /></label>
           <label class="field">Claude modeli
             <select id="claudeModel"><option value="claude-haiku-5-5">Haiku 5.5 (hızlı, ucuz, önerilen)</option><option value="claude-sonnet-5-5">Sonnet 5.5 (daha iyi, ~20 kat pahalı)</option><option value="claude-opus-5-5">Opus 5.5 (en iyi, ~40 kat pahalı)</option></select>
@@ -87,9 +98,10 @@
           <p id="claudeNote" class="note info" aria-live="polite">Anahtar almak için console.anthropic.com adresinde hesap açın, bakiye yükleyin ve API Keys bölümünden anahtar oluşturun.</p>
         </div>
         <label class="toggle"><span>TranslateGemma 4B<small>Deneysel · yerel Ollama ile, yavaş</small></span><input type="checkbox" id="gemmaEnabled" class="switch" /></label>
-        <p id="gemmaNote" class="note" aria-live="polite">Ollama ve translategemma:4b modeli (yaklaşık 3,3 GB) gerekir. Metin bu bilgisayarda çevrilir.</p>
+        <button id="toggleGemma" class="btn soft block" type="button" aria-pressed="false">TranslateGemma'yı aç</button>
+        <p id="gemmaNote" class="note" aria-live="polite">Ollama ve translategemma:4b modeli gerekir. Düğme çeviri motorunu açar/kapatır; Ollama uygulamasını kapatmaz.</p>
         <label class="toggle"><span>Önce Chrome çevirisini göster<small>TranslateGemma hazır olunca yerine geçer</small></span><input type="checkbox" id="quickPreview" class="switch" /></label>
-        <label class="toggle"><span>OPUS-MT'ye dönüş<small>TranslateGemma hata verirse OPUS-MT kullan</small></span><input type="checkbox" id="allowOpusFallback" class="switch" /></label>
+        <label class="toggle"><span>OPUS-MT'ye dönüşe izin ver<small>Seçilen motor hata verirse OPUS-MT kullan</small></span><input type="checkbox" id="allowOpusFallback" class="switch" /></label>
       </section>
 
       <details class="card fold">

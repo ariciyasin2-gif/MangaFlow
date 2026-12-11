@@ -32,6 +32,9 @@ h2 { font-size: 16px; margin: 0; }
 h3 { font-size: 11px; margin: 0; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; }
 .hero { align-items: center; text-align: center; padding: 22px 16px 16px; }
 .hero-art { color: var(--accent); }
+.global-control { padding: 10px 14px; }
+.global-control-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.global-control-row .btn { flex: none; min-width: 78px; }
 
 /* İlerleme */
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }

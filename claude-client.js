@@ -19,7 +19,7 @@ How to translate:
 
 Return only JSON: {"translations":[{"id":"<same id>","text":"<Turkish>"}]}, one entry per balloon, in the given order.`;
 export const CLAUDE_MODELS = Object.freeze(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
-export function engineFor(model) { return { id: 'claude', model, version: 'claude-v1-' + C.PROMPT_VERSION }; }
+export function engineFor(model) { return { id: 'claude', model, version: 'claude-v2-' + C.PROMPT_VERSION }; }
 
 function schema(request) {
   return { type: 'object', additionalProperties: false, required: ['translations'], properties: { translations: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'text'], properties: { id: { type: 'string', enum: request.balloons.map(b => b.id) }, text: { type: 'string' } } } } } };
@@ -32,6 +32,7 @@ function parseJson(text) {
 function friendly(status, message) {
   if (status === 401) return 'Claude API anahtarı geçersiz. Anahtarı console.anthropic.com adresinden kontrol edin.';
   if (status === 403) return 'Claude API bu anahtara izin vermedi (403). ' + message;
+  if (status === 404) return 'Seçilen Claude modeli bu API hesabında bulunamadı (404). Başka bir model seçip yeniden sınayın.';
   if (status === 429) return 'Claude API sınırına ulaşıldı (429). Biraz bekleyip yeniden deneyin.';
   if (status === 529 || status === 503) return 'Claude şu an yoğun; birazdan yeniden denenir.';
   if (/credit|balance|billing/i.test(message)) return 'Claude API bakiyesi yetersiz. console.anthropic.com → Billing bölümünden bakiye yükleyin.';
@@ -59,8 +60,8 @@ export class ClaudeClient {
     return json;
   }
   body(model, request, content) {
-    const body = { model, max_tokens: 8000, system: SYSTEM, messages: [{ role: 'user', content }], output_config: { effort: 'low' } };
-    if (!this.noFormat) body.output_config.format = { type: 'json_schema', schema: schema(request) };
+    const body = { model, max_tokens: 8000, system: SYSTEM, messages: [{ role: 'user', content }] };
+    if (!this.noFormat) body.output_config = { effort: 'low', format: { type: 'json_schema', schema: schema(request) } };
     return body;
   }
   async translate(key, model, raw, crops = {}, signal) {
@@ -80,9 +81,13 @@ export class ClaudeClient {
     const text = (json.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
     let rows; try { rows = JSON.parse(parseJson(text)).translations; } catch { throw Error('Claude geçerli JSON döndürmedi.'); }
     if (!Array.isArray(rows)) throw Error('Claude geçerli JSON döndürmedi.');
+    const ids = rows.map(r => String(r?.id)), wanted = new Set(request.balloons.map(b => b.id));
+    if (new Set(ids).size !== ids.length || ids.some(id => !wanted.has(id))) throw Error('Claude balon kimlikleri doğrulanamadı (tekrar veya bilinmeyen kimlik).');
     const byId = new Map(rows.filter(r => r && typeof r.text === 'string').map(r => [String(r.id), r.text]));
     // Hoşgörülü: eksik veya sorunlu balon null olur (özgün hâliyle kalır); diğerleri gösterilir.
-    return { translations: C.settle(request.balloons.map(b => byId.get(b.id) ?? ''), request), engine: engineFor(model), warnings: [], metrics: { elapsedMs: performance.now() - started, inputTokens: json.usage?.input_tokens, outputTokens: json.usage?.output_tokens } };
+    const translations = C.settle(request.balloons.map(b => byId.get(b.id) ?? ''), request);
+    if (!translations.some(Boolean)) throw Error('Claude kullanılabilir bir çeviri döndürmedi.');
+    return { translations, engine: engineFor(model), warnings: [], metrics: { elapsedMs: performance.now() - started, inputTokens: json.usage?.input_tokens, outputTokens: json.usage?.output_tokens } };
   }
   async probe(key, model, signal) {
     const r = await this.translate(key, model, { balloons: [{ id: 'probe', text: "I'm all ears." }], previous: [], glossary: {}, context: '' }, {}, signal);
