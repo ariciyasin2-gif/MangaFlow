@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MangaFlow",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "İngilizce manga görsellerini aşağı kaydırdıkça Türkçeye çevirir.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -25,5 +25,10 @@
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   },
-  "version_name": "0.3.1-rc1"
+  "cross_origin_embedder_policy": {
+    "value": "require-corp"
+  },
+  "cross_origin_opener_policy": {
+    "value": "same-origin"
+  }
 }

@@ -6,8 +6,7 @@
     fontScale: 1,
     profile: "balanced",
     readingDirection: "ltr",
-    ocrEngine: "paddle",
-    translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,claudeModel:'claude-haiku-5-5',glossary:{},storyContext:'',
+    translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',allowOpusFallback:false,claudeModel:'claude-haiku-5-5',glossary:{},
     debugMock: false
   };
   const KEY = "mangaflow.settings";
@@ -18,7 +17,7 @@
     s.autoTranslate = !!s.autoTranslate;
     s.showOriginal = !!s.showOriginal;
     s.debugMock = !!s.debugMock;
-    if (s.ocrEngine !== "paddle" && s.ocrEngine !== "tesseract") s.ocrEngine = DEFAULT_SETTINGS.ocrEngine;
+    delete s.ocrEngine;delete s.storyContext;
     return {...s,...globalThis.MangaFlowTranslation.options(s)};
   }
   async function loadSettings() {
@@ -252,32 +251,36 @@
   }
   // Motor kuyruğu dolu (busy) geçicidir (ör. birden çok sekme): kalıcı hata sayılmaz, yeniden denenir.
   async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw r?.busy?new Error(r.error):new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
-  // OCR önbelleği motor başına ayrı sürüm taşır; motor değişince eski sonuçlar kullanılmaz.
-  class RealOcr {constructor(kind='paddle'){this.kind=kind==='tesseract'?'tesseract':'paddle';this.id=this.kind==='paddle'?'PP-OCR (PaddleOCR) / İngilizce':'Tesseract.js 6 / İngilizce';this.version=this.kind==='paddle'?'ppocr-v6tdet-en5rec-v2':'tess6-eng-v3';}async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData,ocrEngine:this.kind},signal);abortIfNeeded(signal);return r;}}
+  // OCR önbelleği sürüm taşır; model değişince eski sonuçlar kullanılmaz.
+  class RealOcr {id='PP-OCR (PaddleOCR) / İngilizce';version='ppocr-v6tdet-en5rec-v2';async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData},signal);abortIfNeeded(signal);return r;}}
   const Contract=globalThis.MangaFlowTranslation;
   // Offscreen motoru 'chrome' modunu tanımaz: Chrome yerleşik çeviri kullanılamadığında OPUS-MT seçeneğiyle çağrılır.
   function engineOptions(settings){return ['chrome','claude'].includes(settings.translationMode)?{...settings,translationMode:'opus'}:settings;}
-  class RealTranslator {constructor(settings,chromeApi=globalThis.MangaFlowChrome){this.settings=settings;this.id={chrome:'Chrome çevirisi',claude:'Claude API',opus:'OPUS-MT',ollama:'Kaliteli: Ollama / Qwen',webgpu:'Deneysel: WebGPU / Qwen'}[settings.translationMode];this.version='router-v4';
+  class RealTranslator {constructor(settings,chromeApi=globalThis.MangaFlowChrome){this.settings=settings;this.id={opus:'OPUS-MT (önerilen)',chrome:'Chrome çevirisi (alternatif)',claude:'Claude API',ollama:'TranslateGemma 4B (deneysel)'}[settings.translationMode];this.version='router-v4';
       this.chromeApi=chromeApi;this.local=settings.translationMode==='chrome'&&chromeApi?new chromeApi.ChromeBuiltinTranslator(globalThis):null;}
     /** Chrome çevirisinin nerede kullanılabildiği: önce içerik betiği (mesaj gidiş-dönüşü yok), sonra eklenti kökenindeki offscreen belgesi. */
     async chromeStatus(){if(this.settings.translationMode!=='chrome')return {state:'off'};if(!this.local)return {state:'unsupported'};
-      const state=await this.local.availability();if(state==='available')return {state,where:'local'};
+      // "Hazır" yanıtı saklanır (her görselde yeniden sorulmaz); çeviri hata verirse sıfırlanır.
+      if(this.ready)return this.ready;const status=await this.findChrome();if(status.state==='available')this.ready=status;return status;}
+    async findChrome(){const state=await this.local.availability();if(state==='available')return {state,where:'local'};
       const remote=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'availability'}).catch(()=>null);
       if(remote?.ok&&remote.result==='available')return {state:'available',where:'offscreen'};
       return {state:state==='unsupported'&&remote?.ok?remote.result:state};}
+    // OPUS-MT'nin kimliği sabittir: motora sorulursa yanıt, çeviri sırasındaki işlerin (ve model yüklemesinin) arkasında bekler.
+    async identify(options,signal){return options.translationMode==='opus'?{engine:Contract.OPUS,warnings:[]}:engine('describe',{options},signal);}
     async describe(signal){const options=engineOptions(this.settings);
       if(this.settings.translationMode==='claude'){const r=await chrome.runtime.sendMessage({type:'claudeStatus'}).catch(e=>({ok:false,error:e.message}));if(signal)abortIfNeeded(signal);
-        if(r?.ok&&r.result.ready)return {engine:r.result.engine,warnings:[]};const d=await engine('describe',{options},signal);return {...d,warnings:[r?.result?.reason||r?.error||'Claude kullanılamadı; OPUS-MT kullanıldı.',...(d.warnings||[])]};}
-      if(this.settings.translationMode!=='chrome')return engine('describe',{options},signal);
+        if(r?.ok&&r.result.ready)return {engine:r.result.engine,warnings:[]};const d=await this.identify(options,signal);return {...d,warnings:[r?.result?.reason||r?.error||'Claude kullanılamadı; OPUS-MT kullanıldı.',...(d.warnings||[])]};}
+      if(this.settings.translationMode!=='chrome')return this.identify(options,signal);
       const status=await this.chromeStatus();if(signal)abortIfNeeded(signal);this.where=status.where;
       if(status.state==='available')return {engine:this.chromeApi.engineInfo(),warnings:[]};
-      const d=await engine('describe',{options},signal);return {...d,warnings:[this.chromeApi?.fallbackMessage(status.state)||'Chrome yerleşik çeviri bu tarayıcıda yok; OPUS-MT kullanıldı.',...(d.warnings||[])]};}
+      const d=await this.identify(options,signal);return {...d,warnings:[this.chromeApi?.fallbackMessage(status.state)||'Chrome yerleşik çeviri bu tarayıcıda yok; OPUS-MT kullanıldı.',...(d.warnings||[])]};}
     async translate(request,signal,expected,extra){const options=engineOptions(this.settings);
       if(expected?.id==='claude')return this.translateClaude(request,signal,expected,extra,options);
       if(expected?.id!=='chrome')return engine('translate',{request,options,expected},signal);
       try{if(this.where==='offscreen'){const r=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'translate',request});if(signal)abortIfNeeded(signal);if(!r?.ok)throw Error(r?.error||'Chrome çevirisi yanıt vermedi');return r.result;}
         return await this.local.translate(request,signal);}
-      catch(e){if(signal?.aborted)throw e;const r=await engine('translate',{request,options},signal);return {...r,warnings:[...(r.warnings||[]),'Chrome yerleşik çeviri bu görselde başarısız oldu; OPUS-MT kullanıldı. '+(e.message||e)]};}}
+      catch(e){if(signal?.aborted)throw e;this.ready=null;const r=await engine('translate',{request,options},signal);return {...r,warnings:[...(r.warnings||[]),'Chrome yerleşik çeviri bu görselde başarısız oldu; OPUS-MT kullanıldı. '+(e.message||e)]};}}
     /** Claude API: metin ve balon kırpıntıları servis çalışanına gider (anahtar orada); hata olursa görsel OPUS-MT ile çevrilir. */
     async translateClaude(request,signal,expected,extra,options){const requestId=crypto.randomUUID(),cancel=()=>chrome.runtime.sendMessage({type:'claudeCancel',requestId}).catch(()=>{});signal?.addEventListener('abort',cancel,{once:true});
       try{const r=await chrome.runtime.sendMessage({type:'claudeTranslate',request,crops:extra?.crops||{},expected,requestId});if(signal)abortIfNeeded(signal);if(!r?.ok)throw Error(r?.error||'Claude yanıt vermedi');return r.result;}
@@ -286,6 +289,15 @@
     /** Chrome çevirisi hazırsa 500 MB'lık OPUS modeli önceden yüklenmez. */
     async warmup(){if(this.settings.translationMode==='claude'){const r=await chrome.runtime.sendMessage({type:'claudeStatus'}).catch(()=>null);if(r?.ok&&r.result.ready)return 'claude';}const status=await this.chromeStatus();if(status.state==='available'){try{if(status.where==='local')await this.local.create();return 'chrome';}catch{}}
       await engine('warmup',{options:engineOptions(this.settings)});return 'opus';}}
+  /** TranslateGemma beklenirken gösterilen hızlı çeviri: yalnızca Chrome yerleşik çeviri. OPUS'a dönülmez (Gemma ile birlikte belleğe sığmaz). */
+  class PreviewTranslator extends RealTranslator {
+    constructor(settings){super({...settings,translationMode:'chrome'});}
+    async describe(signal){const status=await this.chromeStatus();if(signal)abortIfNeeded(signal);this.where=status.where;
+      if(status.state!=='available')throw new PermanentError('Hızlı ön çeviri kullanılamıyor: Chrome çevirisi hazır değil. “Chrome çevirisini hazırla” düğmesine tıklayın.');
+      return {engine:this.chromeApi.engineInfo(),warnings:[]};}
+    async translate(request,signal){if(this.where!=='offscreen')return this.local.translate(request,signal);
+      const r=await chrome.runtime.sendMessage({type:'chromeTranslator',op:'translate',request});if(signal)abortIfNeeded(signal);if(!r?.ok)throw Error(r?.error||'Chrome çevirisi yanıt vermedi');return r.result;}
+  }
   class ImageWatcher {
     constructor(opts) {
       this.opts = opts;
@@ -602,18 +614,20 @@
   }
   /** İlk parça küçük tutulur ki okuyucu ilk balonu hemen görsün; sonrakiler bağlamı korumak için sırayla çevrilir. */
   const CHUNK_PLAN=[2,4];
+  /** OPUS/Chrome: görünen görselde ilk 2 balon hemen, kalanı birlikte; henüz görünmeyende ara gösterim gerekmez, toplu çeviri daha hızlıdır. */
+  const planFor=(engineId,visible)=>engineId==='ollama'?CHUNK_PLAN:visible?[2,6]:[6];
   function chunkRanges(n,plan=CHUNK_PLAN){const out=[];let i=0,k=0;while(i<n){const size=plan[Math.min(k++,plan.length-1)];out.push([i,Math.min(n,i+size)]);i+=size;}return out;}
   /** Balonları küçük, sıralı parçalarla çevirir. Her parça kendi istek kimliğiyle önbelleğe alınır (iptal sonrası tekrar iş yapılmaz);
-   *  tam yanıt yalnızca bütün parçalar bitince döner. Önceki parçaların kaynak/çevirisi sonraki parçaya bağlam olarak verilir. */
+   *  tam yanıt yalnızca bütün parçalar bitince döner. Motorlar önceki konuşmayı kullanmaz; bu yüzden bağlam ne isteğe ne önbellek anahtarına girer. */
   async function translateProgressively({request,bubbles,translator,cache,expected,signal,onPartial,plan,expand=t=>t,extra}){
     const ranges=chunkRanges(request.balloons.length,plan),translations=new Array(request.balloons.length).fill(null);
     const warnings=[],engines=[];let metrics=null;
     for(const [a,b] of ranges){abortIfNeeded(signal);
-      const previous=[...request.previous,...request.balloons.slice(0,a).map((x,i)=>({source:x.text,translation:translations[i]}))];
-      const part=ranges.length===1?request:Contract.normalizeRequest({balloons:request.balloons.slice(a,b),previous,glossary:request.glossary,context:request.context});
+      const part=ranges.length===1?request:Contract.normalizeRequest({balloons:request.balloons.slice(a,b),glossary:request.glossary});
       let r=ranges.length===1?null:await cache.get('tr',Contract.cacheIdentity(expected,part),expected.version);
-      if(!r){r=await translator.translate(part,signal,expected,extra);abortIfNeeded(signal);Contract.validate(r.translations,part,false);
-        if(ranges.length>1)await cache.put('tr',Contract.cacheIdentity(r.engine,part),r,r.engine.version);}
+      if(!r){r=await translator.translate(part,signal,expected,extra);abortIfNeeded(signal);r={...r,translations:Contract.settle(r.translations,part)};
+        // Çevrilemeyen balon (null) içeren yanıt önbelleğe girmez; sayfa yenilenince yeniden denenir.
+        if(ranges.length>1&&!r.translations.includes(null))await cache.put('tr',Contract.cacheIdentity(r.engine,part),r,r.engine.version);}
       for(let i=a;i<b;i++)translations[i]=r.translations[i-a];
       for(const w of r.warnings||[])if(!warnings.includes(w))warnings.push(w);
       engines.push(r.engine);metrics=r.metrics??metrics;
@@ -630,12 +644,12 @@
     }
     /** İki görsele yayılmış cümle: ham parçalar tek cümle çevrilir (önbellekli), Türkçesi parçalara bölünür. */
     async translateJoined(texts){const {translator,cache,settings}=this.deps;
-      const request=Contract.normalizeRequest({balloons:[{id:'joined',text:Contract.prepareSource(Contract.joinSources(texts),settings.glossary)}],previous:[],glossary:settings.glossary,context:settings.storyContext});
+      const request=Contract.normalizeRequest({balloons:[{id:'joined',text:Contract.prepareSource(Contract.joinSources(texts),settings.glossary)}],glossary:settings.glossary});
       const description=await translator.describe();const identity=Contract.cacheIdentity(description.engine,request);let r=await cache.get('tr',identity,description.engine.version);
-      if(!r){r=await translator.translate(request,undefined,description.engine);Contract.validate(r.translations,request,false);await cache.put('tr',Contract.cacheIdentity(r.engine,request),r,r.engine.version);}
+      if(!r){r=await translator.translate(request,undefined,description.engine);Contract.validate(r.translations,request);await cache.put('tr',Contract.cacheIdentity(r.engine,request),r,r.engine.version);}
       return Contract.splitTranslation(r.translations[0],texts);}
     /** onPartial(result): çeviriler geldikçe sıralı balon dizisi; bekleyen balonlarda tr=null. */
-    async process(img, signal, onPartial) {
+    async process(img, signal, onPartial, isVisible = () => true) {
       const timing={started:performance.now(),ocrMs:0,translationMs:0,ocrCacheHit:false};
       const { ocr, translator, cache } = this.deps;
       if(img.naturalWidth>8192||img.naturalWidth*img.naturalHeight>180000000)throw new PermanentError("Görsel güvenli bellek sınırını aşıyor");
@@ -662,25 +676,27 @@
       if(bubbles.length){const colors=await sampleBalloonColors(data,bubbles).catch(()=>null);abortIfNeeded(signal);
         if(colors)bubbles=bubbles.map((b,i)=>colors[i]?{...b,bg:colors[i].bg,fg:colors[i].fg}:b);}
       if (bubbles.length === 0){this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return [];}
-      const previous=this.deps.getContext?.(img)||[];
       // Birden çok balona bölünmüş cümle tek parça çevrilir, Türkçesi balonlara paylaştırılır ("IS IT JUST ME," + "OR HAS THE VP...").
-      const groups=Contract.continuationGroups(bubbles.map(b=>b.text)),expand=trs=>{const out=new Array(bubbles.length).fill(null);groups.forEach((g,k)=>{if(trs[k]==null)return;const parts=g.length>1?Contract.splitTranslation(trs[k],g.map(i=>bubbles[i].text)):[trs[k]];g.forEach((i,j)=>out[i]=parts[j]);});return out;};
-      const request=Contract.normalizeRequest({balloons:groups.map(g=>({id:bubbles[g[0]].id,text:Contract.prepareSource(Contract.joinSources(g.map(i=>bubbles[i].text)),this.deps.settings.glossary)})),previous,glossary:this.deps.settings.glossary,context:this.deps.settings.storyContext});
+      const groups=Contract.continuationGroups(bubbles),expand=trs=>{const out=new Array(bubbles.length).fill(null);groups.forEach((g,k)=>{if(trs[k]==null)return;const parts=g.length>1?Contract.splitTranslation(trs[k],g.map(i=>bubbles[i].text)):[trs[k]];g.forEach((i,j)=>out[i]=parts[j]);});return out;};
+      const request=Contract.normalizeRequest({balloons:groups.map(g=>({id:bubbles[g[0]].id,text:Contract.prepareSource(Contract.joinSources(g.map(i=>bubbles[i].text)),this.deps.settings.glossary)})),glossary:this.deps.settings.glossary});
       const description=await translator.describe(signal);abortIfNeeded(signal);
       for(const warning of description.warnings)this.deps.onWarning?.(warning);
       const identity=Contract.cacheIdentity(description.engine,request),tver=description.engine.version;
       const trStart=performance.now();let response=await cache.get('tr',identity,tver);
       timing.translationCacheHits=response?bubbles.length:0;
-      // Claude tek istekte bütün sayfayı görür (bağlam ve ücret için); balon kırpıntıları ancak önbellekte yoksa hazırlanır.
+      // Claude tek istekte bütün görseli görür (bağlam ve ücret için); balon kırpıntıları ancak önbellekte yoksa hazırlanır.
       const claude=!response&&description.engine.id==='claude',extra=claude?{crops:await balloonCrops(data,bubbles,groups).catch(()=>({}))}:undefined;if(claude)abortIfNeeded(signal);
-      if(!response){response=await translateProgressively({request,bubbles,translator,cache,expected:description.engine,signal,expand,extra,plan:claude?[256]:undefined,
+      if(!response){response=await translateProgressively({request,bubbles,translator,cache,expected:description.engine,signal,expand,extra,plan:claude?[256]:planFor(description.engine.id,isVisible()),
           onPartial:onPartial?(result)=>{abortIfNeeded(signal);if(timing.firstPartialMs==null)timing.firstPartialMs=performance.now()-timing.started;onPartial(result);}:null});
         abortIfNeeded(signal);
         // Yalnızca tüm balonlar aynı motorla çevrildiyse tam yanıt tam istek kimliğiyle önbelleğe girer; kısmi sonuç asla tam sayılmaz.
-        if(response.complete){const actualIdentity=Contract.cacheIdentity(response.full.engine,request);await cache.put('tr',actualIdentity,response.full,response.full.engine.version);}
+        if(response.complete&&!response.full.translations.includes(null)){const actualIdentity=Contract.cacheIdentity(response.full.engine,request);await cache.put('tr',actualIdentity,response.full,response.full.engine.version);}
         response=response.full;}
       for(const warning of response.warnings||[])this.deps.onWarning?.(warning);
-      const expanded=expand(response.translations),result=bubbles.map((b,i)=>({...b,tr:expanded[i],engine:response.engine.id}));
+      if(response.translations.includes(null))this.deps.onWarning?.('Bazı balonlar çevrilemedi; özgün metinleri bırakıldı.');
+      const dictionary=Contract.protectedGlossary(request),issues=new Array(bubbles.length).fill(null);
+      groups.forEach((g,k)=>{const found=Contract.issue(response.translations[k],request.balloons[k],dictionary);if(found)for(const i of g)issues[i]=found.message;});
+      const expanded=expand(response.translations),result=bubbles.map((b,i)=>({...b,tr:expanded[i],issue:issues[i],engine:response.engine.id}));
       abortIfNeeded(signal);this.deps.onResult?.(img,result);timing.engine=response.engine;timing.providerMetrics=timing.translationCacheHits?null:response.metrics;
       timing.translationMs=performance.now()-trStart;this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return result;
     }
@@ -692,12 +708,11 @@
     let settings = { ...DEFAULT_SETTINGS };
     const cache = new Cache();
     const overlay = new OverlayRenderer();
-    let ocr = new RealOcr(settings.ocrEngine);
+    const ocr = new RealOcr();
     let translator = new RealTranslator(settings);
-    let pageContext=new WeakMap();let lastEngine='Henüz çeviri yapılmadı';const warnings=[];
-    function contextFor(img){return [...document.images].filter(i=>i!==img&&(i.compareDocumentPosition(img)&Node.DOCUMENT_POSITION_FOLLOWING)&&pageContext.has(i)).slice(-3).flatMap(i=>pageContext.get(i)).slice(-12);}
+    let lastEngine='Henüz çeviri yapılmadı';const warnings=[];
     const results=new WeakMap();
-    const onResult=(img,result)=>{results.set(img,result);pageContext.set(img,result.map(b=>({source:b.text,translation:b.tr})));lastEngine=result[0]?.engine||lastEngine;};
+    const onResult=(img,result)=>{results.set(img,result);lastEngine=result[0]?.engine||lastEngine;};
     // --- Görsel sınırında bölünen cümleler (webtoon görselleri sabit yükseklikte dilimlenir; balon iki görsele yayılabilir) ---
     const stitchCache=new Map(),stitching=new Set();
     function docOrder(a,b){return a===b?0:a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1;}
@@ -705,26 +720,37 @@
     function adjacent(a,b){const r=a.getBoundingClientRect(),q=b.getBoundingClientRect();return r.height>0&&q.height>0&&Math.abs(q.top-r.bottom)<=24&&Math.min(r.right,q.right)-Math.max(r.left,q.left)>Math.min(r.width,q.width)*0.5;}
     async function stitch(prevImg,img){
       const A=results.get(prevImg),B=results.get(img);if(!A?.length||!B?.length)return;
-      const ga=Contract.continuationGroups(A.map(b=>b.text)).at(-1),gb=Contract.continuationGroups(B.map(b=>b.text))[0];
+      const ga=Contract.continuationGroups(A).at(-1),gb=Contract.continuationGroups(B)[0];
       const p=A[ga.at(-1)],c=B[gb[0]];
       // Yalnızca alttaki son balon ile üstteki ilk balon, sınıra yakınsa ve cümle açık kalmışsa.
-      if(p.box.y+p.box.h<0.6||c.box.y>0.4||!Contract.continues(p.text,c.text))return;
-      const parts=[...ga.map(i=>A[i]),...gb.map(i=>B[i])].slice(-5),texts=parts.map(b=>b.text),sig=generation+':'+JSON.stringify(texts);
+      const r=prevImg.getBoundingClientRect(),q=img.getBoundingClientRect();
+      const placed=(b,rect)=>({text:b.text,box:{x:rect.left+b.box.x*rect.width,y:rect.top+b.box.y*rect.height,w:b.box.w*rect.width,h:b.box.h*rect.height}});
+      if(p.box.y+p.box.h<0.6||c.box.y>0.4||!Contract.canJoinBalloons(placed(p,r),placed(c,q)))return;
+      const parts=[...ga.map(i=>A[i]),...gb.map(i=>B[i])],texts=parts.map(b=>b.text),sig=generation+':'+JSON.stringify(texts);
       let tr=stitchCache.get(sig);
       if(!tr){if(stitching.has(sig))return;stitching.add(sig);const gen=generation;
         try{tr=await pipeline.translateJoined(texts);}catch{return;}finally{stitching.delete(sig);}
         if(gen!==generation)return;stitchCache.set(sig,tr);if(stitchCache.size>500)stitchCache.delete(stitchCache.keys().next().value);}
       const byId=new Map(parts.map((b,i)=>[b.id,tr[i]]));
-      for(const [im,list] of [[prevImg,results.get(prevImg)],[img,results.get(img)]]){if(!list)continue;const next=list.map(b=>byId.has(b.id)?{...b,tr:byId.get(b.id)}:b);
-        results.set(im,next);pageContext.set(im,next.map(b=>({source:b.text,translation:b.tr})));if(completedElements.has(im)&&im.isConnected)overlay.render(im,next);}
+      for(const [im,list] of [[prevImg,results.get(prevImg)],[img,results.get(img)]]){if(!list)continue;const next=list.map(b=>byId.has(b.id)?{...b,tr:byId.get(b.id),issue:null}:b);
+        results.set(im,next);if(completedElements.has(im)&&im.isConnected)overlay.render(im,next);}
     }
     function stitchAround(img){const list=watcher.tracked().map(t=>t.img).filter(i=>i.isConnected&&results.has(i)&&completedElements.has(i)).sort(docOrder),k=list.indexOf(img);if(k<0)return;
       if(k>0&&adjacent(list[k-1],img))void stitch(list[k-1],img);if(k<list.length-1&&adjacent(img,list[k+1]))void stitch(img,list[k+1]);}
     const onWarning=message=>{if(!warnings.includes(message)){warnings.push(message);if(warnings.length>10)warnings.shift();}};
     const timings=[];const onTiming=t=>{timings.push(t);if(timings.length>100)timings.shift();};
-    let pipeline = new Pipeline({ ocr, translator, cache, rtl: settings.readingDirection === "rtl", onTiming, settings, getContext:contextFor, onResult, onWarning });
+    const isGemma=()=>settings.translationMode==='ollama';
+    const makePipeline=()=>new Pipeline({ ocr, translator, cache, rtl: settings.readingDirection === "rtl", onTiming, settings, onResult, onWarning });
+    let pipeline = makePipeline();
+    // Hızlı ön çeviri: OCR + Chrome çevirisi kendi kuyruğunda; bitince aynı görsel TranslateGemma kuyruğuna girer (OCR önbellekten gelir).
+    let previewTranslator=null,previewPipeline=null,previews=new WeakMap();
+    function resetPreview(){previewQueue.cancelAll({includeRunning:true});previewTranslator?.local?.destroy();previewTranslator=previewPipeline=null;previews=new WeakMap();
+      if(isGemma()&&settings.quickPreview&&globalThis.MangaFlowChrome){previewTranslator=new PreviewTranslator(settings);previewPipeline=new Pipeline({ocr,translator:previewTranslator,cache,rtl:settings.readingDirection==='rtl',settings});}}
+    /** TranslateGemma'dan henüz gelmeyen (veya kullanılamayan) balonlarda ön çeviri kalır. */
+    function withPreview(img,list){const byId=new Map((previews.get(img)||[]).map(b=>[b.id,b]));return list.map(b=>{const p=b.tr==null?byId.get(b.id):null;return p?.tr?{...b,tr:p.tr,issue:p.issue}:b;});}
     let engineState='Motorlar ilk görselde yüklenir';
-    const stateTimer=setInterval(()=>{chrome.runtime.sendMessage({type:'engine',op:'state'}).then(r=>{engineState=r?.result||r?.error||'Motor yanıt vermiyor';}).catch(e=>engineState=e.message);},1500);
+    // Motor durumu yalnızca pencere açıkken (getStatus) sorulur; boştaki sekmeler motoru uyandırmaz.
+    function pollEngineState(){if(!warmed)return;chrome.runtime.sendMessage({type:'engine',op:'state'}).then(r=>{engineState=r?.result||r?.error||'Motor yanıt vermiyor';}).catch(e=>engineState=e.message);}
     const errors = [];
     const attempts = /* @__PURE__ */ new Map();
     let manualRun=false;
@@ -738,6 +764,7 @@
       if (err instanceof PermanentError) permanentKeys.add(key);
       pushError(key, err);
     });
+    const previewQueue = new TaskQueue(2, (key, err) => { if (err instanceof PermanentError && /^Hızlı ön çeviri/.test(err.message)) onWarning(err.message); });
     function pushError(src, err) {
       const message = err instanceof Error ? err.message : String(err);
       errors.push({ src: src.slice(0, 80), message, time: Date.now() });
@@ -746,20 +773,20 @@
     function applySettings(next) {
       const prevTranslation=JSON.stringify(Contract.options(settings));
       const prevMock = settings.debugMock;
-      const prevDirection=settings.readingDirection;const prevOcr=settings.ocrEngine;
+      const prevDirection=settings.readingDirection;
       const wasAuto=settings.autoTranslate;settings = sanitizeSettings(next);
-      if(wasAuto&&!settings.autoTranslate){manualRun=false;generation++;queue.cancelAll({includeRunning:true});}
+      if(wasAuto&&!settings.autoTranslate){manualRun=false;generation++;queue.cancelAll({includeRunning:true});previewQueue.cancelAll({includeRunning:true});}
       if(!wasAuto&&settings.autoTranslate){for(const t of watcher.tracked())if(t.priority!==null)schedule(t.img,t.priority);}
-      queue.setConcurrency(concurrencyFor(settings.profile));
+      // Ön çeviri açıkken TranslateGemma görselleri tek tek bitirir; görünen görsel sırayı paylaşmaz.
+      queue.setConcurrency(isGemma()&&settings.quickPreview?1:concurrencyFor(settings.profile));
       overlay.setShowOriginal(settings.showOriginal);
       overlay.setFontScale(settings.fontScale);
-      if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || settings.ocrEngine!==prevOcr || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
+      if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
         generation++;queue.cancelAll({includeRunning:true});
-        ocr = new RealOcr(settings.ocrEngine);
         translator.local?.destroy();translator = new RealTranslator(settings);
         warmed = false;
-        pipeline = new Pipeline({ ocr, translator, cache, rtl: settings.readingDirection === "rtl", onTiming, settings, getContext:contextFor, onResult, onWarning });
-        pageContext=new WeakMap();warnings.length=0;
+        pipeline = makePipeline();
+        warnings.length=0;resetPreview();
         completedElements=new WeakSet();
       finished.clear();
         doneKeys.clear();
@@ -775,8 +802,7 @@
     function warmup() {
       if (warmed) return;
       warmed = true;
-      // Seçili OCR motorunun modeli de ilk görselde yüklenir (PP-OCR seçiliyse Tesseract yüklenmez).
-      void engine('warmupOcr', { ocrEngine: ocr.kind }).catch(() => {});
+      void engine('warmupOcr', {}).catch(() => {});
       void translator.warmup().catch(() => { warmed = false; });
     }
     function schedule(img, prio) {
@@ -785,13 +811,28 @@
       if (completedElements.has(img) || permanentKeys.has(key)) return;
       warmup();
       const gen = generation;
+      if (previewPipeline && !previews.has(img)) {
+        const same=()=>watcher.tracked().filter(t=>pipeline.keyFor(t.img)===key&&!completedElements.has(t.img)),stage=previewPipeline;
+        void previewQueue.enqueue(key, prio, async (signal) => {
+          const result = await stage.process(img, signal, (partial) => { if (gen === generation && !signal.aborted) for (const t of same()) overlay.render(t.img, partial); });
+          if (gen !== generation || signal.aborted) return;
+          for (const t of same()) { previews.set(t.img, result); overlay.render(t.img, result); }
+        }).then((res) => {
+          if (gen !== generation || (res !== "done" && res !== "error")) return;
+          // Ön çeviri başarısızsa beklenmez; asıl motor kendi hatasını raporlar.
+          if (!previews.has(img)) previews.set(img, []);
+          const now = watcher.tracked().find((t) => t.img === img);
+          if (now && (settings.autoTranslate || manualRun) && (now.priority !== null || manualRun)) schedule(img, now.priority ?? 2);
+        });
+        return;
+      }
       void queue.enqueue(key, prio, async (signal) => {
         const result = await pipeline.process(img, signal, (partial) => {
           if (gen !== generation || signal.aborted) return;
-          for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key&&!completedElements.has(t.img))overlay.render(t.img,partial);
-        });
+          for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key&&!completedElements.has(t.img))overlay.render(t.img,withPreview(t.img,partial));
+        }, () => watcher.tracked().some((t) => t.img === img && t.priority === 0));
         if (gen !== generation || signal.aborted) return;
-        for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key){overlay.render(t.img,result);completedElements.add(t.img);results.set(t.img,result);stitchAround(t.img);}
+        for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key){const shown=withPreview(t.img,result);overlay.render(t.img,shown);completedElements.add(t.img);results.set(t.img,shown);stitchAround(t.img);}
         finished.add(key);
         doneKeys.add(key);if(doneKeys.size>5000)doneKeys.delete(doneKeys.values().next().value);
       }).then((res) => {
@@ -815,42 +856,49 @@
       ignore: (img) => !!img.closest(`#${HOST_ID}`),
       onChange: (img, prio) => {
         if (prio === null) {
-          queue.cancel(pipeline.keyFor(img));
+          queue.cancel(pipeline.keyFor(img));previewQueue.cancel(pipeline.keyFor(img));
           return;
         }
+        if (previewPipeline) queue.reprioritize(pipeline.keyFor(img), prio);
         if (settings.autoTranslate) schedule(img, prio);
         else queue.reprioritize(pipeline.keyFor(img), prio);
       },
       onRemove: (img) => {
-        completedElements.delete(img);delete img.__mfData;
-        queue.cancel(pipeline.keyFor(img));
+        completedElements.delete(img);delete img.__mfData;previews.delete(img);
+        queue.cancel(pipeline.keyFor(img));previewQueue.cancel(pipeline.keyFor(img));
         overlay.remove(img);
       }
     });
-    function onNavigate() {
-      generation++;manualRun=false;pageContext=new WeakMap();warnings.length=0;
+    // Okuyucular kaydırdıkça adresi günceller (replaceState, #): adres değişimi tek başına yeni bölüm değildir, çeviriler ve süren işler korunur.
+    // Kaldırılan/değişen görselleri ImageWatcher zaten temizler; burada yalnızca eski görsellerin hepsi gidince sayaçlar sıfırlanır.
+    function newChapter() {
+      manualRun=false;warnings.length=0;
       permanentKeys.clear();
-      queue.cancelAll({ includeRunning: true });
-      overlay.clear();
-      completedElements=new WeakSet();
       finished.clear();
-      doneKeys.clear();
+      doneKeys.clear();for(const t of watcher.tracked())if(completedElements.has(t.img))doneKeys.add(pipeline.keyFor(t.img));
       attempts.clear();
       failed = 0;
       errors.length = 0;
-      for (const t of watcher.tracked()) if (t.priority !== null && settings.autoTranslate) schedule(t.img, t.priority);
     }
-    const feeder=setInterval(()=>{if(!settings.autoTranslate&&!manualRun)return;for(const t of watcher.tracked().filter(t=>(manualRun||t.priority!==null)&&!completedElements.has(t.img)&&!permanentKeys.has(pipeline.keyFor(t.img))&&!queue.has(pipeline.keyFor(t.img))).sort((a,b)=>(a.priority??2)-(b.priority??2)).slice(0,5))schedule(t.img,t.priority??2);},1500);
+    let navTimers=[];
+    function onNavigate() {
+      navTimers.forEach(clearTimeout);
+      const before=watcher.tracked().map(({img})=>({img,src:img.currentSrc||img.src}));
+      if(!before.length)return;
+      const check=()=>{if(before.some(({img,src})=>img.isConnected&&(img.currentSrc||img.src)===src))return;navTimers.forEach(clearTimeout);navTimers=[];newChapter();};
+      navTimers=[300,1500,4000].map(ms=>setTimeout(check,ms));
+    }
+    const feeder=setInterval(()=>{if(!settings.autoTranslate&&!manualRun)return;for(const t of watcher.tracked().filter(t=>(manualRun||t.priority!==null)&&!completedElements.has(t.img)&&!permanentKeys.has(pipeline.keyFor(t.img))&&!queue.has(pipeline.keyFor(t.img))&&!previewQueue.has(pipeline.keyFor(t.img))).sort((a,b)=>(previewPipeline?previews.has(a.img)-previews.has(b.img):0)||(a.priority??2)-(b.priority??2)).slice(0,5))schedule(t.img,t.priority??2);},1500);
     const nav = window.navigation;
-    const onNavEvent = () => setTimeout(onNavigate, 300);
+    const onNavEvent = () => onNavigate();
     nav?.addEventListener("navigatesuccess", onNavEvent);
     window.addEventListener("popstate", onNavEvent);
     function status() {
       return {
         active: true,
         total: watcher.size,
-        queued: queue.pendingCount,
-        running: queue.runningCount,
+        queued: queue.pendingCount + previewQueue.pendingCount,
+        running: queue.runningCount + previewQueue.runningCount,
         done: doneKeys.size,
         failed,
         ocrEngine: ocr.id,
@@ -866,7 +914,7 @@
       try {
         switch (msg.type) {
           case "getStatus":
-            reply({ ok: true, status: status() });
+            pollEngineState();reply({ ok: true, status: status() });
             break;
           case "translateNow":
             manualRun=true;permanentKeys.clear();attempts.clear();
@@ -878,10 +926,10 @@
             reply({ ok: true, status: status() });
             break;
           case "clearCache":
-            generation++;pageContext=new WeakMap();queue.cancelAll({includeRunning:true});
+            generation++;queue.cancelAll({includeRunning:true});resetPreview();
             void cache.clear().then(() => {
               attempts.clear();permanentKeys.clear();failed=0;
-              pageContext=new WeakMap();warnings.length=0;
+              warnings.length=0;
         completedElements=new WeakSet();
       finished.clear();
               doneKeys.clear();
@@ -905,9 +953,10 @@
       chrome.runtime.onMessage.removeListener(onMessage);
       nav?.removeEventListener("navigatesuccess", onNavEvent);
       window.removeEventListener("popstate", onNavEvent);
+      navTimers.forEach(clearTimeout);
       watcher.stop();
-      queue.cancelAll({ includeRunning: true });
-      clearInterval(feeder);clearInterval(stateTimer);
+      queue.cancelAll({ includeRunning: true });previewQueue.cancelAll({ includeRunning: true });previewTranslator?.local?.destroy();
+      clearInterval(feeder);
       overlay.destroy();translator.local?.destroy();
       void cache.close();
       delete window.__mangaflow;

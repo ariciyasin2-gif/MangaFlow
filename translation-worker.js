@@ -1,5 +1,4 @@
-import { TranslatorRouter, browserCapabilities } from './translator-providers.js';
-const C = globalThis.MangaFlowTranslation;
+import { TranslatorRouter } from './translator-providers.js';
 let sequence = 0, chain = Promise.resolve();
 const pending = new Map();
 const rpc = (operation, payload) => new Promise((resolve, reject) => { const rpcId = ++sequence; pending.set(rpcId, { resolve, reject }); postMessage({ rpcId, operation, payload }); });
@@ -12,14 +11,11 @@ self.onmessage = ({ data: m }) => {
   live.add(m.id);
   chain = chain.catch(() => {}).then(async () => {
     try {
-      if (m.op === 'capabilities') { postMessage({ id: m.id, result: await browserCapabilities() }); return; }
       if (m.op === 'describe') { postMessage({ id: m.id, result: await router.describe(m.options) }); return; }
-      // Ön yükleme: seçilen motoru ilk balon gelmeden hazırlar (OPUS'ta ~30 sn model yüklemesi).
+      // Ön yükleme: seçilen motoru ilk balon gelmeden hazırlar.
       if (m.op === 'warmup') { const d = await router.describe(m.options); if (d.engine.id === 'opus') await router.providers.opus.load(); postMessage({ id: m.id, result: d.engine.id }); return; }
-      const request = m.request || { balloons: m.texts.map((text, i) => ({ id: String(i), text })), previous: [], glossary: {}, context: '' };
       const signal = { get aborted() { return cancelled.has(m.id); } };
-      const result = await router.translate(request, m.options || {}, m.expected, signal);
-      postMessage({ id: m.id, result: m.legacy ? result.translations : result });
+      postMessage({ id: m.id, result: await router.translate(m.request, m.options || {}, m.expected, signal) });
     } catch (e) { postMessage({ id: m.id, error: 'Çeviri: ' + (e.message || String(e)) }); }
     finally { cancelled.delete(m.id); live.delete(m.id); }
   });

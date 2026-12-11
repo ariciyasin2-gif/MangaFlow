@@ -1,5 +1,5 @@
 // PP-OCR (PaddleOCR) motoru: DBNet metin algılama (PP-OCRv6 tiny det) + CTC tanıma (en_PP-OCRv5 mobile rec), onnxruntime-web WASM.
-// ocr-engine.js recognize() ile aynı sonuç biçimi: {width,height,lines:[{text,confidence(0-100),box:{x,y,w,h}}],ms}
+// Sonuç biçimi: {width,height,lines:[{text,confidence(0-100),box:{x,y,w,h}}],ms}
 // Çekirdek DOM'dan bağımsızdır (Node testleri aynı kodu çalıştırır); tarayıcı bağlantısı en alttadır.
 // blankRange/bandPad/bandGap: boş (tek renkli) satır bantları algılamaya gönderilmez (webtoon kare araları).
 export const PADDLE_DEFAULTS = { detMaxWidth: 640, tile: 1536, overlap: 160, thresh: 0.3, boxThresh: 0.5, unclip: 1.5, minSize: 3, recH: 48, recMaxW: 1600, batch: 8, batchSlack: 1.15, blankRange: 40, bandPad: 32, bandGap: 96 };
@@ -190,8 +190,8 @@ function loadEngine(onState) {
     onState('OCR: PP-OCR modelleri yükleniyor');
     const url = p => chrome.runtime.getURL(p);
     const ort = await import(url('vendor/ort.webgpu.min.mjs'));
-    // Tek iş parçacığı: çok iş parçacıklı WASM SharedArrayBuffer, yani COOP/COEP (cross-origin isolation) ister.
-    ort.env.wasm.wasmPaths = url('vendor/'); ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = false; ort.env.logLevel = 'error';
+    // Çok iş parçacıklı WASM, manifest'teki COOP/COEP (cross-origin isolation) sayesinde kullanılır; yoksa 1'e düşer.
+    ort.env.wasm.wasmPaths = url('vendor/'); ort.env.wasm.numThreads = globalThis.MangaFlowTranslation?.wasmThreads() || 1; ort.env.wasm.proxy = false; ort.env.logLevel = 'error';
     const so = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
     const [det, rec, yml] = await Promise.all([ort.InferenceSession.create(url(PADDLE_MODELS.det), so), ort.InferenceSession.create(url(PADDLE_MODELS.rec), so), fetch(url(PADDLE_MODELS.recConfig)).then(r => r.text())]);
     onState('OCR: PP-OCR hazır');

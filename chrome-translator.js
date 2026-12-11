@@ -41,19 +41,22 @@
     }
     async translate(raw, signal) {
       const request = C.normalizeRequest(raw), started = performance.now(), engine = engineInfo(this.scope.navigator);
-      const state = await this.availability();
-      if (state !== "available") throw Error(fallbackMessage(state));
-      const translator = await this.create(), dictionary = C.protectedGlossary(request), out = [];
-      for (const balloon of request.balloons) {
-        abortIfCancelled(signal);
-        out.push(await this.translateBalloon(translator, balloon, request, dictionary, signal));
-      }
-      return { translations: C.validate(out, request, false), engine, warnings: [], metrics: { elapsedMs: performance.now() - started } };
+      // Çevirmen zaten açıksa hazır olup olmadığı yeniden sorulmaz.
+      if (!this.instance) { const state = await this.availability(); if (state !== "available") throw Error(fallbackMessage(state)); }
+      const translator = await this.create(), dictionary = C.protectedGlossary(request);
+      abortIfCancelled(signal);
+      // Balonlar birlikte kuyruğa verilir (Chrome sırayla işler): balonlar arasında gidiş-dönüş beklenmez. Yinelenen metin bir kez çevrilir.
+      const jobs = new Map();
+      for (const b of request.balloons) if (!jobs.has(b.text)) jobs.set(b.text, this.translateBalloon(translator, b, request, dictionary, signal));
+      let out;
+      try { out = await Promise.all(request.balloons.map(b => jobs.get(b.text))); }
+      catch (e) { if (!signal?.aborted) this.instance = null; throw e; } // Kapatılmaz: başka bir görsel hâlâ kullanıyor olabilir.
+      return { translations: C.settle(out, request), engine, warnings: [], metrics: { elapsedMs: performance.now() - started } };
     }
     /** Önce balonun tamamı çevrilir (akıcı cümle). Ad/sözlük terimi korunmadıysa OPUS sağlayıcısı gibi terimin çevresi ayrı çevrilir. */
     async translateBalloon(translator, balloon, request, dictionary, signal) {
-      const single = { balloons: [balloon], previous: [], glossary: dictionary, context: "" };
-      const valid = text => { try { C.validate([text], single, false); return true; } catch { return false; } };
+      const single = { balloons: [balloon], glossary: dictionary };
+      const valid = text => { try { C.validate([text], single); return true; } catch { return false; } };
       const whole = String(await translator.translate(balloon.text, { signal }) ?? "").trim();
       if (valid(whole) || !C.terms(balloon.text, dictionary).length) return whole;
       abortIfCancelled(signal);
@@ -61,8 +64,7 @@
     }
     async translateAroundTerms(translator, text, dictionary, signal) {
       const entries = C.terms(text, dictionary).sort(([a], [b]) => b.length - a.length);
-      const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const regex = new RegExp(entries.map(([s]) => escape(s)).join("|"), "gi");
+      const regex = C.termRegex(entries.map(([s]) => s));
       const part = async s => /[A-Za-z]/.test(s) ? String(await translator.translate(s.trim(), { signal }) ?? "").trim() : s.trim();
       let from = 0, translated = "";
       for (const match of text.matchAll(regex)) {

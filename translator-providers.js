@@ -6,24 +6,8 @@ env.allowRemoteModels = false;
 env.localModelPath = new URL('./models/', import.meta.url).href;
 env.useBrowserCache = false;
 env.backends.onnx.wasm.wasmPaths = new URL('./vendor/', import.meta.url).href;
-env.backends.onnx.wasm.numThreads = 1;
+env.backends.onnx.wasm.numThreads = C.wasmThreads();
 env.backends.onnx.wasm.proxy = false;
-let webgpuFailure = null;
-
-export async function browserCapabilities() {
-  const memoryGB = navigator.deviceMemory || null;
-  if (webgpuFailure) return { supported: false, reason: 'WebGPU model başlatma başarısız: ' + webgpuFailure + ' Yeniden denemek için eklentiyi yenileyin.', memoryGB };
-  if (!navigator.gpu) return { supported: false, reason: 'WebGPU bu tarayıcıda kullanılamıyor.', memoryGB };
-  let adapter;
-  try { adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); } catch { /* reported below */ }
-  if (!adapter) return { supported: false, reason: 'Kullanılabilir WebGPU bağdaştırıcısı bulunamadı.', memoryGB };
-  const limits = { maxBufferSize: adapter.limits.maxBufferSize, maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize };
-  const f16 = adapter.features.has('shader-f16');
-  const hardware = !adapter.info?.isFallbackAdapter && !/swiftshader|software|llvmpipe/i.test([adapter.info?.vendor, adapter.info?.device, adapter.info?.description].join(' '));
-  const sufficient = memoryGB !== null && memoryGB >= 8 && limits.maxBufferSize >= 512 * 1024 * 1024 && limits.maxStorageBufferBindingSize >= 384 * 1024 * 1024 && f16 && hardware;
-  const assets = await fetch(new URL('./models/' + C.QWEN.model + '/config.json', import.meta.url)).then(r => r.ok).catch(() => false);
-  return { supported: sufficient && assets, memoryGB, shaderF16: f16, hardware, limits, assets, reason: !assets ? 'Paket içinde Qwen model dosyaları eksik.' : !sufficient ? 'Deneysel Qwen için en az 8 GB bildirilen sistem belleği, donanım WebGPU, shader-f16 ve yeterli GPU tampon sınırı gerekli.' : 'Ön kontroller geçti. GPU belleğinin yeterliliği çalışma sırasında ayrıca sınanır; kalite henüz garanti edilmez.' };
-}
 
 function abortIfCancelled(signal) { if (signal?.aborted) throw new DOMException('İptal edildi', 'AbortError'); }
 
@@ -33,8 +17,11 @@ function abortIfCancelled(signal) { if (signal?.aborted) throw new DOMException(
 // start. Without it, response.arrayBuffer() is used; only a coarse loading event is reported.
 function reportLoading(progress, model) { progress?.({ status: 'initiate', file: model }); }
 
+// Cümleler birlikte çevrilir (10 cümle: tek tek ~6,7 sn, 5'li gruplarla ~3,5 sn). Grup büyüdükçe iptal gecikir; 6 yeterli.
+const BATCH = 6, MEMO_LIMIT = 3000;
+
 export class OpusTranslator {
-  constructor(progress) { this.progress = progress; this.model = null; }
+  constructor(progress) { this.progress = progress; this.model = null; this.memo = new Map(); }
   async describe() { return C.OPUS; }
   async load() {
     if (this.model) return this.model;
@@ -48,37 +35,46 @@ export class OpusTranslator {
     return this.model;
   }
   async translate(raw, _options, _expected, signal) {
-    const request = C.normalizeRequest(raw), model = await this.load(), dictionary = C.protectedGlossary(request), out = [], started = performance.now();
+    const request = C.normalizeRequest(raw), model = await this.load(), dictionary = C.protectedGlossary(request), started = performance.now();
     // OPUS often drops the second sentence of a balloon ("Are you okay? You look pale."), so translate one sentence at a time.
-    for (const { text } of request.balloons) {
-      const parts = [];
-      for (const sentence of C.splitSentences(text)) {
-        // Olay döngüsüne kısa dönüş: aksi halde 'cancel' mesajı iş bitene kadar işlenmez.
-        await new Promise(resolve => setTimeout(resolve, 0));
-        abortIfCancelled(signal);
-        parts.push(await this.translateSentence(model, sentence, dictionary));
-      }
-      out.push(parts.join(' ').replace(/\s+/g, ' ').trim());
-    }
-    return { translations: C.validate(out, request, false), engine: C.OPUS, warnings: [], metrics: { elapsedMs: performance.now() - started } };
+    const balloons = request.balloons.map(({ text }) => C.splitSentences(text).map(sentence => this.segments(sentence, dictionary)));
+    const done = await this.translateAll(model, [...new Set(balloons.flat(2).filter(s => s.source).map(s => s.source))], signal);
+    const out = balloons.map(sentences => sentences.map(parts => this.assemble(parts, done)).join(' ').replace(/\s+/g, ' ').trim());
+    return { translations: C.settle(out, request), engine: C.OPUS, warnings: [], metrics: { elapsedMs: performance.now() - started } };
   }
-  async translateSentence(model, text, dictionary) {
-      const entries = C.terms(text, dictionary).sort(([a], [b]) => b.length - a.length);
-      if (!entries.length) return (await model(text, { max_new_tokens: 192 }))[0].translation_text;
-      // Translate the surrounding phrases while preserving literal glossary spans.
-      const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(entries.map(([s]) => escape(s)).join('|'), 'gi');
-      let from = 0, translated = '';
-      for (const match of text.matchAll(regex)) {
-        const prefix = text.slice(from, match.index);
-        if (/[A-Za-z]/.test(prefix)) translated += (await model(prefix, { max_new_tokens: 192 }))[0].translation_text + ' ';
-        else translated += prefix;
-        translated += entries.find(([s]) => s.toLowerCase() === match[0].toLowerCase())[1];
-        from = match.index + match[0].length;
-      }
-      const suffix = text.slice(from);
-      translated += /[A-Za-z]/.test(suffix) ? ' ' + (await model(suffix, { max_new_tokens: 192 }))[0].translation_text : suffix;
-      return translated.replace(/\s+([,!.?])/g, '$1').trim();
+  /** Cümleyi çevrilecek parçalara ({source}) ve aynen kalacak sözlük terimi/noktalamaya ({literal}) ayırır. */
+  segments(text, dictionary) {
+    const entries = C.terms(text, dictionary).sort(([a], [b]) => b.length - a.length);
+    if (!entries.length) return [{ source: text }];
+    const parts = [], add = s => { if (s) parts.push(/[A-Za-z]/.test(s) ? { source: s.trim() } : { literal: s }); };
+    let from = 0;
+    for (const match of text.matchAll(C.termRegex(entries.map(([s]) => s)))) {
+      add(text.slice(from, match.index));
+      parts.push({ literal: entries.find(([s]) => s.toLowerCase() === match[0].toLowerCase())[1] });
+      from = match.index + match[0].length;
+    }
+    add(text.slice(from));
+    return parts;
+  }
+  assemble(parts, done) { return parts.map(p => p.source ? ' ' + done.get(p.source) + ' ' : p.literal).join('').replace(/\s+/g, ' ').replace(/\s+([,!.?])/g, '$1').trim(); }
+  /** Benzer uzunluktaki parçaları birlikte çevirir; sık tekrarlanan replikler ("Huh?") bellekteki sonuçtan gelir. */
+  async translateAll(model, sources, signal) {
+    const done = new Map(), pending = [];
+    for (const s of sources) { if (this.memo.has(s)) done.set(s, this.memo.get(s)); else pending.push(s); }
+    pending.sort((a, b) => a.length - b.length);
+    for (let i = 0; i < pending.length; i += BATCH) {
+      // Olay döngüsüne kısa dönüş: aksi halde 'cancel' mesajı iş bitene kadar işlenmez.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      abortIfCancelled(signal);
+      const group = pending.slice(i, i + BATCH);
+      const result = await model(group, { max_new_tokens: Math.min(192, 24 + Math.ceil(group.at(-1).length / 2)), num_beams: 1 });
+      group.forEach((s, k) => {
+        const text = (Array.isArray(result[k]) ? result[k][0] : result[k]).translation_text;
+        done.set(s, text); this.memo.set(s, text);
+        if (this.memo.size > MEMO_LIMIT) this.memo.delete(this.memo.keys().next().value);
+      });
+    }
+    return done;
   }
   async dispose() { if (this.model) await (await this.model).dispose(); this.model = null; }
 }
@@ -90,56 +86,25 @@ export class OllamaTranslator {
   async dispose() {}
 }
 
-export class BrowserQwenTranslator {
-  constructor(progress) { this.progress = progress; this.model = null; }
-  async describe() { const caps = await browserCapabilities(); if (!caps.supported) throw Error(caps.reason); return C.QWEN; }
-  async load() {
-    await this.describe();
-    if (!this.model) reportLoading(this.progress, C.QWEN.model);
-    this.model ??= pipeline('text-generation', C.QWEN.model, { device: 'webgpu', dtype: 'q4f16' }).catch(e => { this.model = null; webgpuFailure = String(e.message || e); throw Error('WebGPU Qwen yüklenemedi: ' + webgpuFailure); });
-    return this.model;
-  }
-  async translate(raw) {
-    const request = C.normalizeRequest(raw), model = await this.load(), started = performance.now();
-    const reply = await model(C.messages(request), { max_new_tokens: 256, do_sample: false, repetition_penalty: 1.1, return_full_text: false });
-    let output = reply[0]?.generated_text;
-    if (Array.isArray(output)) output = output.at(-1)?.content;
-    return { translations: C.validate(output, request), engine: C.QWEN, warnings: ['Deneysel Qwen: küçük modelin Türkçe ve anlam doğruluğu sınırlı olabilir.'], metrics: { elapsedMs: performance.now() - started } };
-  }
-  async dispose() { if (this.model) await (await this.model).dispose(); this.model = null; }
-}
-
 export class TranslatorRouter {
-  constructor(progress, rpc) { this.providers = { opus: new OpusTranslator(progress), ollama: new OllamaTranslator(rpc), webgpu: new BrowserQwenTranslator(progress) }; this.active = null; }
+  constructor(progress, rpc) { this.providers = { opus: new OpusTranslator(progress), ollama: new OllamaTranslator(rpc) }; this.active = null; }
   async activate(mode) { if (this.active && this.active !== mode) await this.providers[this.active].dispose(); this.active = mode; }
   async describe(raw) {
     const options = C.options(raw);
     try { await this.activate(options.translationMode); return { engine: await this.providers[options.translationMode].describe(options), warnings: [] }; }
-    catch (e) { if (!options.allowOpusFallback || options.translationMode === 'opus') throw e; await this.activate('opus'); return { engine: C.OPUS, warnings: ['Seçilen motor kullanılamadı; izninizle OPUS-MT kullanıldı. ' + e.message] }; }
+    catch (e) { if (!options.allowOpusFallback || options.translationMode === 'opus') throw e; await this.activate('opus'); return { engine: C.OPUS, warnings: ['TranslateGemma kullanılamadı; izninizle OPUS-MT kullanıldı. ' + e.message] }; }
   }
   async translate(raw, rawOptions, expected, signal) {
-    const options = C.options(rawOptions), request = C.normalizeRequest(raw), description = await this.describe(options);
-    let mode = description.engine.id;
-    const run = async () => {
-      const output = [], warnings = [...description.warnings], metrics = { elapsedMs: 0 };
-      // Six ordered balloons per request, previous translated balloons become context for the next group.
-      let previous = [...request.previous];
-      const chunkSize = mode === 'webgpu' ? 3 : 6;
-      for (let start = 0; start < request.balloons.length; start += chunkSize) {
-        const balloons = request.balloons.slice(start, start + chunkSize), chunk = { ...request, balloons, previous: previous.slice(-12) };
-        abortIfCancelled(signal);
-        const result = await this.providers[mode].translate(chunk, options, mode === expected?.id ? expected : description.engine, signal);
-        output.push(...result.translations); warnings.push(...result.warnings); metrics.elapsedMs += result.metrics?.elapsedMs || 0;
-        previous.push(...balloons.map((b, i) => ({ source: b.text, translation: result.translations[i] })));
-      }
-      return { translations: C.validate(output, request, false), engine: mode === 'opus' ? C.OPUS : description.engine, warnings: [...new Set(warnings)], metrics };
-    };
-    try { return await run(); }
-    catch (e) {
-      if (signal?.aborted || !options.allowOpusFallback || mode === 'opus') throw e;
-      await this.activate('opus'); mode = 'opus';
+    const options = C.options(rawOptions), request = C.normalizeRequest(raw), { engine, warnings } = await this.describe(options);
+    abortIfCancelled(signal);
+    try {
+      const result = await this.providers[engine.id].translate(request, options, engine.id === expected?.id ? expected : engine, signal);
+      return { ...result, warnings: [...new Set([...warnings, ...result.warnings])] };
+    } catch (e) {
+      if (signal?.aborted || !options.allowOpusFallback || engine.id === 'opus') throw e;
+      await this.activate('opus');
       const result = await this.providers.opus.translate(request, options, undefined, signal);
-      result.warnings.push('Seçilen motorun çıktısı kullanılamadı; izninizle OPUS-MT kullanıldı. ' + e.message);
+      result.warnings.push('TranslateGemma çıktısı kullanılamadı; izninizle OPUS-MT kullanıldı. ' + e.message);
       return result;
     }
   }

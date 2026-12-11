@@ -10,30 +10,33 @@ await test('Tek satırlık düşük güvenli çizim gürültüsü balon sayılma
 await test('Hat, tireli BÜYÜK HARF balonu ve sözlük adını çeviriye cümle düzeninde verir',async()=>{ctx.fetch=async()=>{throw Error('ağ yok');};ctx.chrome={runtime:{sendMessage:async()=>({ok:true,result:'data:image/png;base64,AAAA'})}};
 const lines=[{text:'OF COURSE | DID.',confidence:90,box:{x:300,y:100,w:200,h:30}},{text:'WE PROMIS-',confidence:90,box:{x:310,y:140,w:180,h:30}},{text:'ED, REMEMBER?',confidence:90,box:{x:300,y:180,w:200,h:30}},{text:'STAY BEHIND ME, JINWOO!',confidence:90,box:{x:100,y:600,w:300,h:30}}];
 let sent;const engine={id:'opus',model:'test',version:'test'},cache=new Cache('pipeline-'+Date.now());
-const pipeline=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator:{describe:async()=>({engine,warnings:[]}),translate:async request=>{sent=request;return {translations:['Tabii ki yaptım. Söz vermiştik, hatırladın mı?','Arkamda kal, Jinwoo!'],engine,warnings:[],metrics:{}};}},cache,settings:{glossary:{Jinwoo:'Jinwoo'},storyContext:''}});
+const pipeline=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator:{describe:async()=>({engine,warnings:[]}),translate:async request=>{sent=request;return {translations:['Tabii ki yaptım. Söz vermiştik, hatırladın mı?','Arkamda kal, Jinwoo!'],engine,warnings:[],metrics:{}};}},cache,settings:{glossary:{Jinwoo:'Jinwoo'}}});
 const result=await pipeline.process({src:'https://example.test/page.png',naturalWidth:800,naturalHeight:800},new AbortController().signal);
 assert.deepEqual([...sent.balloons.map(b=>b.text)],['Of course I did. We promised, remember?','Stay behind me, Jinwoo!']);assert.equal(result.length,2);assert.equal(result[0].text,'OF COURSE | DID. WE PROMISED, REMEMBER?');await cache.close();});
-await test('Aşamalı çeviri: ilk 2 balon önce gösterilir, bağlam sıralı, kısmi sonuç tam önbelleğe girmez',async()=>{ctx.fetch=async()=>{throw Error('ağ yok');};ctx.chrome={runtime:{sendMessage:async()=>({ok:true,result:'data:image/png;base64,AAAA'})}};
+await test('Aşamalı çeviri: ilk 2 balon önce gösterilir, kısmi sonuç tam önbelleğe girmez',async()=>{ctx.fetch=async()=>{throw Error('ağ yok');};ctx.chrome={runtime:{sendMessage:async()=>({ok:true,result:'data:image/png;base64,AAAA'})}};
 const texts=['HELLO THERE.','WHO ARE YOU?','I AM A HUNTER.','GO AWAY NOW.','NEVER EVER.','FINE THEN.','GOOD BYE.'];
 const lines=texts.map((t,i)=>({text:t,confidence:95,box:{x:100,y:20+i*110,w:200,h:30}}));
 const engine={id:'opus',model:'test',version:'test'},cache=new Cache('progressive-'+Date.now()),calls=[];let fail=false;
 const translator={describe:async()=>({engine,warnings:[]}),translate:async request=>{calls.push(request);if(fail&&calls.length===2)throw Error('ağ koptu');return {translations:request.balloons.map(b=>'TR '+b.text),engine,warnings:[],metrics:{}};}};
-const pipeline=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator,cache,settings:{glossary:{},storyContext:''}});
+const pipeline=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator,cache,settings:{glossary:{}}});
 const img={src:'https://example.test/long.png',naturalWidth:800,naturalHeight:800};
 // 1) Ara parçada hata: ilk parça gösterilir, tam yanıt önbelleğe girmez.
 fail=true;const partials0=[];await assert.rejects(pipeline.process(img,new AbortController().signal,r=>partials0.push(r)));
 assert.equal(partials0.length,1);assert.deepEqual([...partials0[0].map(b=>!!b.tr)],[true,true,false,false,false,false,false]);
-// 2) Yeniden deneme: ilk parça kendi kimliğiyle önbellekten gelir, kalanlar 4'lük parçalarla ve önceki balonlar bağlamla çevrilir.
+// 2) Yeniden deneme: ilk parça kendi kimliğiyle önbellekten gelir, kalanlar (en fazla 6) birlikte çevrilir.
 fail=false;calls.length=0;const partials=[];const result=await pipeline.process(img,new AbortController().signal,r=>partials.push(r.filter(b=>b.tr).length));
-assert.deepEqual(calls.map(c=>c.balloons.length),[4,1]);assert.deepEqual(partials,[2,6]);
-assert.deepEqual([...calls[0].previous.map(p=>p.source)],['Hello there.','Who are you?']);assert.equal(calls[1].previous.at(-1).translation,'TR Fine then.');
+assert.deepEqual(calls.map(c=>c.balloons.length),[5]);assert.deepEqual(partials,[2]);
+assert.equal(calls[0].balloons[0].text,'I am a hunter.');
 assert.equal(result.length,7);assert.ok(result.every(b=>b.tr.startsWith('TR ')));
 // 3) Tam yanıt önbellekte: çeviri çağrısı ve kısmi geri çağırma yok.
 calls.length=0;const again=[];await pipeline.process(img,new AbortController().signal,r=>again.push(r));assert.equal(calls.length,0);assert.equal(again.length,0);
 // 4) İptal: ilk parça sonrası iptal edilen iş kalan parçaları çevirmez.
 const cache2=new Cache('progressive-cancel-'+Date.now()),ac=new AbortController();calls.length=0;
-const p2=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator,cache:cache2,settings:{glossary:{},storyContext:''}});
+const p2=new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator,cache:cache2,settings:{glossary:{}}});
 await assert.rejects(p2.process(img,ac.signal,()=>ac.abort()),e=>e.name==='AbortError');assert.equal(calls.length,1);
+// 5) Henüz görünmeyen görsel ara gösterim olmadan 6'lık gruplarla, TranslateGemma ise küçük parçalarla çevrilir.
+const sizes=async(id,visible)=>{const c=new Cache('plan-'+id+visible+Date.now()),e={id,model:'test',version:'test'},n=[];await new Pipeline({ocr:{version:'test',recognize:async()=>({width:800,height:800,lines})},translator:{describe:async()=>({engine:e,warnings:[]}),translate:async r=>{n.push(r.balloons.length);return {translations:r.balloons.map(b=>'TR '+b.text),engine:e,warnings:[],metrics:{}};}},cache:c,settings:{glossary:{}}}).process(img,new AbortController().signal,()=>{},()=>visible);await c.close();return n.join();};
+assert.equal(await sizes('opus',false),'6,1');assert.equal(await sizes('opus',true),'2,5');assert.equal(await sizes('ollama',false),'2,4,1');
 await cache.close();await cache2.close();});
 await test('Arka plan parlaklığı: açık balonda beyaz zemin + siyah yazı, koyu kutuda koyu zemin + beyaz yazı',()=>{const {balloonColors}=ctx.MangaFlowOverlay;
 const make=(bg,fg,n=400,textShare=0.25)=>{const a=new Uint8ClampedArray(n*4);for(let i=0;i<n;i++){const c=i%Math.round(1/textShare)===0?fg:bg;a.set([...c,255],i*4);}return a;};

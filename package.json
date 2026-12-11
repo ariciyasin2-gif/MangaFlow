@@ -1,9 +1,9 @@
 {
   "name": "mangaflow",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "Tesseract OCR ile İngilizce manga metinlerini Türkçeye çeviren, yerel çoklu motor destekli Manifest V3 eklentisi",
+  "description": "PaddleOCR ile İngilizce manga metinlerini okuyup yerel olarak Türkçeye çeviren Manifest V3 eklentisi",
   "license": "MIT",
   "engines": {
     "node": ">=24 <27"
@@ -13,7 +13,6 @@
     "check": "node tools/check.mjs",
     "assets:install": "node tools/setup-assets.mjs",
     "test:assets": "node tools/assets-test.cjs",
-    "test:engine": "node tools/engine-test.cjs",
     "test:browser": "node tools/integration.cjs",
     "test:performance": "node tools/performance-test.cjs",
     "verify": "node tools/verify.mjs",
@@ -25,8 +24,6 @@
     "@napi-rs/canvas": "1.1.0",
     "fake-indexeddb": "6.2.7",
     "playwright": "1.65.0",
-    "tesseract.js": "6.0.1",
-    "tesseract.js-core": "6.1.2",
     "yazl": "3.3.1"
   },
   "overrides": {

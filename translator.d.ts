@@ -1,6 +1,6 @@
 export interface Balloon { id: string; text: string }
-export interface TranslationRequest { balloons: Balloon[]; previous: { source: string; translation: string }[]; glossary: Record<string,string>; context: string }
-export interface EngineIdentity { id: 'opus'|'ollama'|'webgpu'; model: string; version: string }
+export interface TranslationRequest { balloons: Balloon[]; glossary: Record<string,string> }
+export interface EngineIdentity { id: 'opus'|'chrome'|'ollama'; model: string; version: string }
 export interface TranslationResult { translations: string[]; engine: EngineIdentity; warnings: string[]; metrics?: Record<string,number> }
 /** Implementations initialize lazily and reuse their model until dispose/cancellation. */
 export interface Translator {

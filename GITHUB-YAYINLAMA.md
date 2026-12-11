@@ -38,7 +38,7 @@ npm run verify
 npm run build
 ```
 
-Oluşan `dist/MangaFlow-0.3.1.zip` ve `.sha256` dosyasını **Releases** sayfasına sürüm eki olarak kendiniz yükleyin. Model/WASM dosyalarını commit etmeyin. İsteğe bağlı Qwen için `assets:install -- --with-qwen` kullanın; mevcut başarısız deneysel durumunu sürüm notunda saklamayın. Release paketinde lisans/atıflar korunur. Kaynak ZIP'i ile hazır eklenti ZIP'ini farklı adlandırın.
+Oluşan `dist/MangaFlow-0.4.0.zip` ve `.sha256` dosyasını **Releases** sayfasına sürüm eki olarak kendiniz yükleyebilirsiniz. Elle yüklemezseniz “Sürüm paketi” iş akışı, sürüm yayınlanınca ikisini etiketteki koddan derleyip ekler. Model/WASM dosyalarını commit etmeyin. Release paketinde lisans/atıflar korunur. Kaynak ZIP'i ile hazır eklenti ZIP'ini farklı adlandırın.
 
 ## Katkı almayı kolaylaştırma
 

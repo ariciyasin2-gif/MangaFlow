@@ -30,6 +30,7 @@
     </section>
 
     <main id="controls" hidden>
+      <p id="settingsNote" class="warn" role="alert" hidden></p>
       <section class="card">
         <div class="stats">
           <div class="stat"><b id="statDone">0</b><span>Çevrildi</span></div>
@@ -54,7 +55,7 @@
       <section class="card">
         <h3>Okuma</h3>
         <label class="toggle"><span>Otomatik çeviri<small>Kaydırdıkça görselleri çevir</small></span><input type="checkbox" id="auto" class="switch" /></label>
-        <label class="toggle"><span>Orijinal metni göster<small>Türkçenin altında İngilizcesi</small></span><input type="checkbox" id="showOriginal" class="switch" /></label>
+        <label class="toggle"><span>Orijinal metni göster<small>Çevirileri gizler, özgün sayfayı gösterir</small></span><input type="checkbox" id="showOriginal" class="switch" /></label>
         <label class="field">
           <span class="field-head">Yazı boyutu <output id="fontScaleValue">%100</output></span>
           <input type="range" id="fontScale" min="0.6" max="1.6" step="0.1" />
@@ -67,12 +68,11 @@
       <section class="card">
         <h3>Çeviri</h3>
         <label class="field">Çeviri motoru
-          <select id="translationMode" title="OPUS-MT konuşma diline uygun çevirir; Chrome çevirisi daha az bellek kullanır (Chrome 138+)">
-            <option value="opus">OPUS-MT (önerilen, daha doğal)</option>
-            <option value="chrome">Chrome çevirisi (daha hafif)</option>
+          <select id="translationMode">
+            <option value="opus">OPUS-MT (önerilen)</option>
+            <option value="chrome">Chrome çevirisi (alternatif)</option>
             <option value="claude">Claude (kendi API anahtarınla)</option>
-            <option value="ollama" disabled>Ollama / Qwen (kapalı)</option>
-            <option value="webgpu" disabled>Qwen / WebGPU (deneysel)</option>
+            <option value="ollama">TranslateGemma 4B (deneysel)</option>
           </select>
         </label>
         <button id="prepareChrome" class="btn soft block">Chrome çevirisini hazırla</button>
@@ -86,15 +86,17 @@
           <div class="row"><button id="saveClaude" class="btn primary">Kaydet ve sına</button><button id="removeClaude" class="btn ghost danger">Anahtarı sil</button></div>
           <p id="claudeNote" class="note info" aria-live="polite">Anahtar almak için console.anthropic.com adresinde hesap açın, bakiye yükleyin ve API Keys bölümünden anahtar oluşturun.</p>
         </div>
-        <label class="toggle"><span>OPUS-MT'ye dönüş<small>Seçilen motor hata verirse OPUS-MT kullan</small></span><input type="checkbox" id="allowOpusFallback" class="switch" /></label>
+        <label class="toggle"><span>TranslateGemma 4B<small>Deneysel · yerel Ollama ile, yavaş</small></span><input type="checkbox" id="gemmaEnabled" class="switch" /></label>
+        <p id="gemmaNote" class="note" aria-live="polite">Ollama ve translategemma:4b modeli (yaklaşık 3,3 GB) gerekir. Metin bu bilgisayarda çevrilir.</p>
+        <label class="toggle"><span>Önce Chrome çevirisini göster<small>TranslateGemma hazır olunca yerine geçer</small></span><input type="checkbox" id="quickPreview" class="switch" /></label>
+        <label class="toggle"><span>OPUS-MT'ye dönüş<small>TranslateGemma hata verirse OPUS-MT kullan</small></span><input type="checkbox" id="allowOpusFallback" class="switch" /></label>
       </section>
 
       <details class="card fold">
-        <summary><span>İsimler, terimler ve hikâye bağlamı</span></summary>
+        <summary><span>İsimler ve terimler</span></summary>
         <div class="fold-body">
           <label class="field">Sözlük — her satırda kaynak = hedef<textarea id="glossary" rows="4" placeholder="Sung Jinwoo = Sung Jinwoo&#10;Suho = Suho&#10;shadow army = gölge ordusu"></textarea></label>
-          <label class="field">Önceki olaylar / konuşma bağlamı<textarea id="storyContext" rows="3" maxlength="2000" placeholder="Çeviride kullanılacak kısa bağlam"></textarea></label>
-          <button id="saveTranslationContext" class="btn soft block">Sözlüğü ve bağlamı kaydet</button>
+          <button id="saveTranslationContext" class="btn soft block">Sözlüğü kaydet</button>
         </div>
       </details>
 
@@ -104,18 +106,15 @@
           <label class="field">Çalışma profili
             <select id="profile"><option value="balanced">Dengeli</option><option value="fast">Hızlı</option></select>
           </label>
-          <label class="field">Metin okuma (OCR)<select id="ocrEngine"><option value="paddle">PaddleOCR (önerilen)</option><option value="tesseract">Tesseract (eski)</option></select></label>
-          <p id="capabilityNote" class="note" aria-live="polite">Deneysel modun cihaz uygunluğu kontrol ediliyor. Ollama ve WebGPU seçenekleri deneyseldir.</p>
-          <details class="sub-fold"><summary>Ollama / Qwen ayarları</summary>
-            <p class="note">Bu seçenek açıkken yalnızca yerel Ollama'ya konuşma metni ve bağlam gönderilir. Görsel gönderilmez. Kapalıyken bağlantı kurulmaz.</p>
+          <details class="sub-fold"><summary>Ollama ayarları</summary>
+            <p class="note">TranslateGemma açıkken konuşma metni yalnızca bu bilgisayardaki Ollama'ya gönderilir. Görsel gönderilmez. Kapalıyken bağlantı kurulmaz.</p>
             <label class="field">Yerel adres<input id="ollamaEndpoint" type="url" value="http://127.0.0.1:11434" /></label>
-            <label class="field">Ollama modeli<select id="ollamaModel"><option value="qwen2.5:0.5b">Qwen 2.5 — 0.5B (düşük kaynak, sınırlı kalite)</option><option value="qwen2.5:1.5b">Qwen 2.5 — 1.5B</option><option value="qwen2.5:7b">Qwen 2.5 — 7B (yüksek bellek)</option></select></label>
-            <label class="toggle"><span>Yerel Ollama bağlantısı</span><input type="checkbox" id="ollamaEnabled" class="switch" /></label>
             <button id="testOllama" class="btn soft block">Ollama bağlantısını sına</button><p id="ollamaNote" class="note" aria-live="polite"></p>
             <p class="note">CORS için OLLAMA_ORIGINS değeri yalnızca aşağıdaki eklenti kökeni olmalı. Ağ bağlamasını 127.0.0.1 üzerinde tutun; joker yıldız kullanmayın.</p><code id="extensionOrigin"></code>
           </details>
           <label class="field">Görsel başka alan adındaysa erişim izni<input id="imageOrigin" type="url" placeholder="https://gorsel-sunucusu.example" /></label>
           <button id="grantImageOrigin" class="btn soft block">Bu görsel alan adına izin ver</button>
+          <p id="imageOriginNote" class="note" aria-live="polite"></p>
           <div class="diag"><span class="diag-title">Teknik durum</span><div class="status" id="status" aria-live="polite"></div></div>
           <details class="sub-fold"><summary>Hatalar <span id="errorCount" class="count" hidden></span></summary><ul id="errors"></ul></details>
         </div>

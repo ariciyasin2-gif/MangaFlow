@@ -22,8 +22,8 @@ function load({translator,remoteState='unavailable',ua='Mozilla/5.0 Chrome/140.0
   vm.createContext(ctx);for(const f of ['translation-contract.js','chrome-translator.js','overlay-renderer.js'])vm.runInContext(read(f),ctx);
   vm.runInContext(read('content.js').replace('  start();','  globalThis.testApi={RealTranslator,Pipeline,engineOptions};'),ctx);
   return {ctx,sent,C:ctx.MangaFlowTranslation,api:ctx.testApi};}
-const settings={translationMode:'chrome',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:''};
-const request={balloons:[{id:'a',text:'Jinwoo, stay behind me! We have 3 minutes.'},{id:'b',text:'Hey, are you okay? You look pale.'}],previous:[],glossary:{Jinwoo:'Jinwoo'},context:''};
+const settings={translationMode:'chrome',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',allowOpusFallback:false,glossary:{}};
+const request={balloons:[{id:'a',text:'Jinwoo, stay behind me! We have 3 minutes.'},{id:'b',text:'Hey, are you okay? You look pale.'}],glossary:{Jinwoo:'Jinwoo'}};
 const tests=[];async function test(name,fn){await fn();tests.push({name,status:'geçti'});console.log('PASS',name);}
 (async()=>{
 await test('Mod doğrulaması katı kalır; chrome geçerli, bilinmeyen değer OPUS olur',()=>{const {C,api}=load({});assert.equal(C.options({translationMode:'chrome'}).translationMode,'chrome');assert.equal(C.options({translationMode:'google'}).translationMode,'opus');assert.equal(C.options({}).translationMode,'opus');assert.equal(api.engineOptions({translationMode:'chrome'}).translationMode,'opus');assert.equal(api.engineOptions({translationMode:'ollama'}).translationMode,'ollama');});
@@ -33,8 +33,10 @@ await test('API hazırsa Chrome ile balon balon çevrilir, OPUS ön yüklemesi b
   assert.equal(await t.warmup(),'chrome');assert.equal(m.calls.create,1,'Çevirmen bir kez oluşturulup yeniden kullanılır');assert.equal(sent.filter(x=>x.type==='engine').length,0,'Offscreen OPUS motoruna (describe/translate/warmup) hiç gidilmez');});
 await test('Ad/sözlük terimi korunmazsa terimin çevresi ayrı çevrilir; doğrulama yine uygulanır',async()=>{const m=mockTranslator('available',{dropNames:true});const {api,C}=load({translator:m.api});const t=new api.RealTranslator(settings);const d=await t.describe();
   const r=await t.translate(C.normalizeRequest({balloons:[{id:'x',text:'Where is Suho?'}],glossary:{Suho:'Suho'}}),new AbortController().signal,d.engine);assert.equal(r.engine.id,'chrome');assert.ok(r.translations[0].includes('Suho'),r.translations[0]);});
-await test('Doğrulamayı geçemeyen Chrome çıktısı OPUS-MT ile uyarılı yeniden çevrilir',async()=>{const m=mockTranslator('available',{addNumber:true});const {api,C}=load({translator:m.api});const t=new api.RealTranslator(settings);const d=await t.describe();
-  const r=await t.translate(C.normalizeRequest(request),new AbortController().signal,d.engine);assert.equal(r.engine.id,'opus');assert.ok(r.warnings.some(w=>w.includes('Chrome yerleşik çeviri bu görselde başarısız')));});
+await test('Şüpheli sayı balonu düşürmez; Chrome hata verirse OPUS-MT uyarıyla kullanılır',async()=>{const m=mockTranslator('available',{addNumber:true});const {api,C}=load({translator:m.api});const t=new api.RealTranslator(settings);const d=await t.describe();
+  const r=await t.translate(C.normalizeRequest(request),new AbortController().signal,d.engine);assert.equal(r.engine.id,'chrome');assert.equal(r.translations.length,2);
+  const broken={availability:async()=>'available',create:async()=>({translate:async()=>{throw Error('çevirmen kapandı');}})},x=load({translator:broken}),u=new x.api.RealTranslator(settings),e=await u.describe();
+  const s=await u.translate(x.C.normalizeRequest(request),new AbortController().signal,e.engine);assert.equal(s.engine.id,'opus');assert.ok(s.warnings.some(w=>w.includes('Chrome yerleşik çeviri bu görselde başarısız')));});
 await test('API yoksa veya kullanılamıyorsa otomatik OPUS-MT ve durum uyarısı',async()=>{for(const [translator,remote,expected] of [[undefined,'unsupported','Chrome yerleşik çeviri bu tarayıcıda yok; OPUS-MT kullanıldı.'],[mockTranslator('unavailable').api,'unavailable','bu cihazda İngilizce→Türkçe için kullanılamıyor']]){
   const {sent,api,C}=load({translator,remoteState:remote});const t=new api.RealTranslator(settings);const d=await t.describe(new AbortController().signal);assert.equal(d.engine.id,'opus');assert.ok(d.warnings[0].includes(expected),d.warnings[0]);
   const r=await t.translate(C.normalizeRequest(request),new AbortController().signal,d.engine);assert.equal(r.engine.id,'opus');assert.equal(await t.warmup(),'opus');assert.ok(sent.some(x=>x.op==='warmup'&&x.options.translationMode==='opus'),'OPUS ön yüklemesi yalnızca geri dönüşte');}});
@@ -53,8 +55,8 @@ await test('Önbellek kimliği Chrome ve OPUS kayıtlarını, farklı Chrome sü
   const store=new Map(),cache={async get(s,k,v){const r=store.get(s+'|'+k);return r&&r.v===v?r.value:undefined;},async put(s,k,value,v){store.set(s+'|'+k,{value,v});}};
   const bubbles=[{id:'p-0',box:{x:0,y:0,w:1,h:1},text:'HEY, ARE YOU OKAY? YOU LOOK PALE.',confidence:90}];
   for(const env of [a,load({translator:mockTranslator('unavailable').api})]){const ctx=env.ctx;ctx.fetch=async()=>({ok:true,blob:async()=>({size:4})});ctx.FileReader=class{readAsDataURL(){this.result='data:image/png;base64,QUJD';setTimeout(()=>this.onload());}};
-    store.set('ocr|'+require('crypto').createHash('sha256').update('data:image/png;base64,QUJD').digest('hex'),{value:bubbles,v:'tess6-eng-v3'});
-    const p=new env.api.Pipeline({ocr:{version:'tess6-eng-v3'},translator:new env.api.RealTranslator(settings),cache,settings,rtl:false});const out=await p.process({naturalWidth:800,naturalHeight:600,currentSrc:'http://x/a.png'},new AbortController().signal);assert.equal(out.length,1);}
+    store.set('ocr|'+require('crypto').createHash('sha256').update('data:image/png;base64,QUJD').digest('hex'),{value:bubbles,v:'test-ocr'});
+    const p=new env.api.Pipeline({ocr:{version:'test-ocr'},translator:new env.api.RealTranslator(settings),cache,settings,rtl:false});const out=await p.process({naturalWidth:800,naturalHeight:600,currentSrc:'http://x/a.png'},new AbortController().signal);assert.equal(out.length,1);}
   const keys=[...store.keys()].filter(k=>k.startsWith('tr|')).map(k=>JSON.parse(k.slice(3)).engine.id).sort();assert.deepEqual(keys,['chrome','opus']);});
 fs.writeFileSync(path.join(__dirname,'chrome-translator-results.json'),JSON.stringify(tests,null,2));console.log('NOT: Sahte Translator global'+"'"+'i ile birim testi; gerçek Chrome çeviri kalitesi testi değildir.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

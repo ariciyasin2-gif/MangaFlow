@@ -1,11 +1,6 @@
 name: Gerçek motor ve paket (elle)
 on:
   workflow_dispatch:
-    inputs:
-      with_qwen:
-        description: Deneysel Qwen dosyalarını da indir (ek 483 MB; kalite garantisi yok)
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
@@ -21,16 +16,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      - name: Varlıkları hazırla
-        shell: bash
-        env:
-          WITH_QWEN: ${{ inputs.with_qwen }}
-        run: |
-          if [ "$WITH_QWEN" = "true" ]; then
-            npm run assets:install -- --with-qwen
-          else
-            npm run assets:install
-          fi
+      - run: npm run assets:install
       - run: npm run test:assets
       - run: npm run verify
       - run: npx playwright install --with-deps chromium
