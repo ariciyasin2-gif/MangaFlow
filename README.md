@@ -13,6 +13,14 @@
 | TranslateGemma 4B | Deneysel. Ollama ve ~3,3 GB model gerekir; yavaştır |
 | Claude API | İsteğe bağlı. Kendi API anahtarınızla çalışır ve kullanım ücretlidir |
 
+### 0.4.5'teki değişiklikler (0.4.3–0.4.5)
+
+- **Manga fontları:** Bangers, Bungee, Comic Relief, Kalam ve Patrick Hand pakete eklendi. Beşi de çevrimdışı çalışır ve Türkçe karakterleri içerir. **Okuma → Yazı tipi** menüsünden birini, sistem yazı tipini veya cihazda kurulu bir fontu seçebilirsiniz.
+- **Otomatik font eşleştirme:** OCR ile okunan harfler paketli fontlarla karşılaştırılır ve her balon için bir font seçilir. Kısa, düşük çözünürlüklü veya belirsiz örneklerde sistem yazı tipi kullanılır.
+- **Yazı rengini eşleştir:** Kaynak yazının dolgu rengi ve belirgin konturu örneklenir. Kontrast düşükse okunabilir standart renk kullanılır.
+- **Yazı stilini eşleştir:** İnce, kalın ve eğik yazı yaklaşık olarak ayırt edilir. Çeviri aynı ağırlık ve eğimle çizilir.
+- Görünüm ayarları değişince mevcut balonlar yeniden OCR veya çeviri yapılmadan biçimlenir. Tüm hesaplama cihazda yapılır.
+
 ### 0.4.2'deki değişiklikler
 
 - **Genel çeviri → Aç / Kapat** tüm sekmelerde çeviriyi durdurur veya yeniden başlatır. Kapatınca çeviri kutuları kaldırılır, ayarlar ve önbellek korunur.
