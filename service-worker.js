@@ -1,7 +1,9 @@
 import './translation-contract.js';
+import './manga-fonts.js';
 import {OllamaClient} from './ollama-client.js';
 import {ClaudeClient,CLAUDE_KEY,engineFor} from './claude-client.js';
 const ENABLED_KEY = 'mangaflow.enabled';
+const CONTENT_SCRIPTS = ['translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','content.js'];
 const PAUSED = 'MangaFlow kapalı.';
 let engineInit;
 let powerChange = Promise.resolve();
@@ -51,7 +53,29 @@ function ensureEngine(signal) {
   })().finally(() => { engineInit = undefined; });
   return engineInit;
 }
-async function inject(tabId){await chrome.scripting.executeScript({target:{tabId},files:['translation-contract.js','chrome-translator.js','overlay-renderer.js','content.js']});}
+async function inject(tabId){await chrome.scripting.executeScript({target:{tabId},files:CONTENT_SCRIPTS});}
+const mangaFontAssets = new Map();
+function readMangaFont(name) {
+  const font = globalThis.MangaFlowFonts.find(name);
+  if (!font) throw Error('Bilinmeyen manga yazı tipi.');
+  if (!mangaFontAssets.has(name)) {
+    const loading = (async () => {
+      const response = await fetch(chrome.runtime.getURL('assets/fonts/' + font.file));
+      if (!response.ok) throw Error('Paketli yazı tipi okunamadı.');
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      }
+      return btoa(binary);
+    })().catch(error => {
+      mangaFontAssets.delete(name);
+      throw error;
+    });
+    mangaFontAssets.set(name, loading);
+  }
+  return mangaFontAssets.get(name);
+}
 chrome.runtime.onMessage.addListener((m,s,reply)=>{if(m.target==='engine')return false;
 const run=async()=>{
 if(m.type==='setGlobalEnabled'){
@@ -64,12 +88,16 @@ if(m.type==='engine'&&m.op==='cancel'){
 }
 const signal=await requireEnabled();
 if(m.type==='inject'){await inject(m.tabId);return {ok:true};}
+if(m.type==='mangaFont'){
+  if(s.id!==chrome.runtime.id)throw Error('Yetkisiz yazı tipi isteği.');
+  const result=await readMangaFont(m.name);signal.throwIfAborted();return {ok:true,result};
+}
 if(m.type==='engine'){await ensureEngine(signal);signal.throwIfAborted();return chrome.runtime.sendMessage({...m,target:'engine'});}
 // Chrome yerleşik çeviri, içerik betiğinde kullanılamazsa eklenti kökenindeki offscreen belgesinde denenir.
 if(m.type==='chromeTranslator'){if(!['availability','translate'].includes(m.op))throw Error('Bilinmeyen Chrome çeviri işlemi');await ensureEngine(signal);signal.throwIfAborted();return chrome.runtime.sendMessage({type:m.type,op:m.op,request:m.request,target:'chromeTranslator'});}
 if(m.type==='imageData'){const u=new URL(m.url);if(!['https:','http:'].includes(u.protocol))throw Error('Desteklenmeyen görsel adresi');if(!await chrome.permissions.contains({origins:[u.origin+'/*']}))throw Error('Görsel alan adı için erişim izni gerekli: '+u.origin);const r=await fetch(u.href,{credentials:'omit',signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});if(!r.ok)throw Error('Görsel HTTP '+r.status);const b=await r.arrayBuffer();if(b.byteLength>24*1024*1024)throw Error('Görsel 24 MB sınırını aşıyor');let binary='';for(let i=0;i<b.byteLength;i+=32768)binary+=String.fromCharCode(...new Uint8Array(b,i,Math.min(32768,b.byteLength-i)));return {ok:true,result:'data:'+ (r.headers.get('content-type')||'image/png')+';base64,'+btoa(binary)};}return null;};
-if(!['setGlobalEnabled','inject','engine','chromeTranslator','imageData'].includes(m.type))return false;run().then(reply).catch(e=>reply({ok:false,error:e.message}));return true;});
-async function register(){const p=await chrome.permissions.getAll();const matches=(p.origins||[]).filter(x=>/^https?:/.test(x)&&!x.includes('huggingface')&&!x.includes('xethub')&&!/localhost|127\.0\.0\.1|\[::1\]|api\.anthropic\.com/.test(x));await chrome.scripting.unregisterContentScripts();if(matches.length)await chrome.scripting.registerContentScripts([{id:'mangaflow-sites',matches,js:['translation-contract.js','chrome-translator.js','overlay-renderer.js','content.js'],runAt:'document_idle'}]);}
+if(!['setGlobalEnabled','inject','engine','chromeTranslator','imageData','mangaFont'].includes(m.type))return false;run().then(reply).catch(e=>reply({ok:false,error:e.message}));return true;});
+async function register(){const p=await chrome.permissions.getAll();const matches=(p.origins||[]).filter(x=>/^https?:/.test(x)&&!x.includes('huggingface')&&!x.includes('xethub')&&!/localhost|127\.0\.0\.1|\[::1\]|api\.anthropic\.com/.test(x));await chrome.scripting.unregisterContentScripts();if(matches.length)await chrome.scripting.registerContentScripts([{id:'mangaflow-sites',matches,js:CONTENT_SCRIPTS,runAt:'document_idle'}]);}
 chrome.permissions.onAdded.addListener(()=>void register());chrome.permissions.onRemoved.addListener(()=>void register());chrome.runtime.onInstalled.addListener(()=>void register());
 const ollamaClient=new OllamaClient(),ollamaJobs=new Map();
 chrome.runtime.onMessage.addListener((m,s,reply)=>{

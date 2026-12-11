@@ -71,6 +71,35 @@
           <span class="field-head">Yazı boyutu <output id="fontScaleValue">%100</output></span>
           <input type="range" id="fontScale" min="0.6" max="1.6" step="0.1" />
         </label>
+        <label class="toggle">
+          <span>Yazı stilini eşleştir<small>Görseldeki font, kalınlık ve eğime yaklaşır.</small></span>
+          <input type="checkbox" id="matchTextStyle" class="switch" checked />
+        </label>
+        <label class="toggle">
+          <span>Yazı rengini eşleştir<small>Görseldeki renk ve belirgin konturu uygular.</small></span>
+          <input type="checkbox" id="matchTextColor" class="switch" checked />
+        </label>
+        <label class="field">
+          <span>Yazı tipi</span>
+          <select id="overlayFontChoice" aria-describedby="overlayFontHint">
+            <option value="">Otomatik eşleştir</option>
+            <option value="@system">Sistem yazı tipi</option>
+            <optgroup label="Manga yazı tipleri">
+              <option value="Bangers">Bangers · dar ve vurgulu</option>
+              <option value="Bungee">Bungee · kalın başlık</option>
+              <option value="Comic Relief">Comic Relief · yuvarlak diyalog</option>
+              <option value="Kalam">Kalam · eğik el yazısı</option>
+              <option value="Patrick Hand">Patrick Hand · doğal el yazısı</option>
+            </optgroup>
+            <option value="custom">Cihazımdaki yazı tipini kullan…</option>
+          </select>
+        </label>
+        <p id="overlayFontHint" class="note">Stil eşleştirme açıkken otomatik seçim her balona benzeyen bir manga fontu arar.</p>
+        <label id="overlayFontCustom" class="field" hidden>
+          <span>Kurulu yazı tipinin adı</span>
+          <input id="overlayFont" type="text" maxlength="80" placeholder="Örn. Comic Sans MS" autocomplete="off" spellcheck="false" aria-describedby="overlayFontCustomHint" />
+          <small id="overlayFontCustomHint" class="note">Birebir eşleşme için görseldeki fontun cihazında kurulu olması gerekir. Bulunamazsa sistem fontu kullanılır.</small>
+        </label>
         <label class="field">Okuma yönü
           <select id="readingDirection"><option value="ltr">Soldan sağa (manhwa / webtoon)</option><option value="rtl">Sağdan sola (Japon manga)</option></select>
         </label>

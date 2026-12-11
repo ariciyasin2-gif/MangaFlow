@@ -60,7 +60,7 @@ async function prepareExtension(directory) {
   // scripts on the private test server through this fixture's manifest.
   manifest.host_permissions = [LOCAL_SITE];
   manifest.content_scripts = [{matches: [LOCAL_SITE], run_at: 'document_idle',
-    js: ['translation-contract.js', 'chrome-translator.js', 'overlay-renderer.js', 'content.js']}];
+    js: ['translation-contract.js', 'chrome-translator.js', 'manga-fonts.js', 'font-matcher.js', 'overlay-renderer.js', 'content.js']}];
   await fs.writeFile(manifestFile, JSON.stringify(manifest));
   await fs.writeFile(path.join(directory, 'offscreen.js'), fakeOffscreen);
 }

@@ -4,7 +4,7 @@
 
 > Bu eklentiyi benim direktiflerimle Claude Code geliştirdi.
 
-**Sürüm 0.4.2.** [Değişiklikler](DEVAM_NOTLARI.md) · [Hazır kurulum paketi](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.2)
+**Kaynak sürümü 0.4.5.** [Değişiklikler](DEVAM_NOTLARI.md) · [0.4.5 GitHub sürüm sayfası](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.5)
 
 | Çeviri motoru | Durum |
 |---|---|
@@ -40,7 +40,7 @@
 
 ## Kolay kurulum (Node.js gerekmez)
 
-1. [0.4.2 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.2) **`MangaFlow-0.4.2.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
+1. [0.4.5 sürüm sayfasından](https://github.com/ariciyasin2-gif/MangaFlow/releases/tag/v0.4.5) **`MangaFlow-0.4.5.zip`** dosyasını indirin. ZIP yaklaşık 384 MB ve PaddleOCR ile OPUS-MT modellerini içerir.
 2. ZIP'e sağ tıklayıp **Tümünü ayıkla** ile bir klasöre çıkartın (ör. `C:\MangaFlow`). Bu klasörü silmeyin; Chrome eklentiyi oradan çalıştırır.
 3. Chrome'da `chrome://extensions` (Edge'de `edge://extensions`) sayfasını açın, sağ üstten **Geliştirici modu**nu açın.
 4. **Paketlenmemiş öğe yükle**'ye tıklayıp çıkarttığınız, içinde `manifest.json` bulunan klasörü seçin.
@@ -75,7 +75,11 @@ npm run build
 
 `assets:install` paket içi WASM dosyalarını, PP-OCR ve OPUS modellerini hazırlar. Yaklaşık 600 MB veri indirir; kullanılan npm paketleri kilitlidir, indirmeler boyut/SHA-256 kontrolünden geçer. İndirmeler **geliştirme/paket hazırlama** sırasında yapılır. Çalışan eklenti uzaktan JavaScript veya model yüklemez. Node/npm yalnızca geliştirici kurulumunda gerekir.
 
-`dist/MangaFlow-0.4.2.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki MangaFlow simgesinden etkinleştirin.
+`dist/MangaFlow-0.4.5.zip` dosyasını çıkartın. Chrome'da `chrome://extensions`, Edge'de `edge://extensions` sayfasında geliştirici modunu açıp çıkarttığınız, `manifest.json` içeren klasörü **Paketlenmemiş öğe yükle** ile seçin. Manga bölümünde araç çubuğundaki MangaFlow simgesinden etkinleştirin.
+
+**Okuma → Yazı stilini eşleştir** seçeneği OCR satırlarının kalınlığını ve eğimini yaklaşık olarak çeviri kutularına uygular. Ayar mevcut kutuları anında biçimlendirir.
+
+**Yazı rengini eşleştir** dolgu rengini ve belirgin konturu örnekler. **Yazı tipi → Otomatik eşleştir**, her balonun okunabilen harflerini beş çevrimdışı manga fontuyla karşılaştırır. **Yazı stilini eşleştir** açıkken güvenilir bir aday bulunursa o font kullanılır. Menüden doğrudan paketli bir fontu, sistem yazı tipini veya cihazınızda kurulu bir fontu da seçebilirsiniz.
 
 Sayfa ve gerekiyorsa görsel CDN'i için izin verin. Ardından **Geçerli sayfayı çevir** veya otomatik çeviriyi kullanın. Orijinal/Türkçe geçişi, yazı boyutu ve RTL/LTR okuma yönü vardır. Katmana çift tıklayarak oturumluk Türkçe düzeltme yapılabilir.
 

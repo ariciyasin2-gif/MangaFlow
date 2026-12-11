@@ -1,6 +1,6 @@
 # Üçüncü taraf lisans ve atıfları
 
-MangaFlow uygulama kodu [MIT](LICENSE) lisanslıdır. Aşağıdaki motorlar/modeller kendi lisanslarına tabidir. Kaynak deposu, üretilmiş motorları ve model ağırlıklarını içermez; hazırlanan dağıtım paketinde bu dosya ve `licenses/` korunur.
+MangaFlow uygulama kodu [MIT](LICENSE) lisanslıdır. Motorlar, modeller ve yazı tipleri kendi lisanslarına tabidir. Kaynak deposu, üretilmiş motorları ve model ağırlıklarını içermez. Dağıtım paketinde bu dosya ve `licenses/` korunur.
 
 | Bileşen | Sürüm / kaynak | Lisans |
 |---|---|---|
@@ -10,6 +10,18 @@ MangaFlow uygulama kodu [MIT](LICENSE) lisanslıdır. Aşağıdaki motorlar/mode
 | OPUS ONNX kuantize dönüşümü | ONNX Community — [dönüşüm](https://huggingface.co/onnx-community/opus-mt-tc-big-en-tr) | CC BY 4.0 |
 | PP-OCRv6_tiny_det (metin algılama, ONNX) | PaddlePaddle — [model kartı](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache-2.0 |
 | en_PP-OCRv5_mobile_rec (İngilizce metin tanıma, ONNX + sözlük) | PaddlePaddle — [model kartı](https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx) | Apache-2.0 |
+
+## Paket içi yazı tipleri
+
+Google Fonts kaynak revizyonu `97b86ff6f36da243cc5de16185f9e82eebec2970`. `assets/fonts/` dosyaları, kaynak TTF'lerin WOFF2 sürümleridir. Dönüşüm karakter eşlemelerini, çizimleri, dizgi kurallarını ve ad bilgilerini korur. WOFF2 dönüştürücüsü sağlama toplamını yeniden hesaplar ve geçerliliğini yitiren `DSIG` tablosunu çıkarır.
+
+| Yazı tipi | Tasarımcı ve kaynak | Lisans |
+|---|---|---|
+| Bangers Regular | Vernon Adams — [kaynak](https://github.com/google/fonts/tree/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/bangers) | [SIL OFL 1.1](licenses/Bangers-OFL-1.1.txt) |
+| Bungee Regular | David Jonathan Ross — [kaynak](https://github.com/google/fonts/tree/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/bungee) | [SIL OFL 1.1](licenses/Bungee-OFL-1.1.txt) |
+| Comic Relief Regular | Jeff Davis — [kaynak](https://github.com/google/fonts/tree/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/comicrelief) | [SIL OFL 1.1](licenses/ComicRelief-OFL-1.1.txt) |
+| Kalam Regular | Indian Type Foundry — [kaynak](https://github.com/google/fonts/tree/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/kalam) | [SIL OFL 1.1](licenses/Kalam-OFL-1.1.txt) |
+| Patrick Hand Regular | Patrick Wagesreiter — [kaynak](https://github.com/google/fonts/tree/97b86ff6f36da243cc5de16185f9e82eebec2970/ofl/patrickhand) | [SIL OFL 1.1](licenses/PatrickHand-OFL-1.1.txt) |
 
 ## Sabit sürümler ve değişiklik bildirimi
 

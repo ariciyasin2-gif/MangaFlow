@@ -4,7 +4,7 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  await page.setContent(fs.readFileSync(path.join(__dirname,'../popup/popup.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link[^>]*>/g,''));
  await page.addStyleTag({path:path.join(__dirname,'../assets/popup.css')});
  await page.evaluate(()=>{
-  const db={'mangaflow.settings':{autoTranslate:false,showOriginal:false,fontScale:1,profile:'balanced',readingDirection:'ltr',translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',glossary:{}}};
+  const db={'mangaflow.settings':{autoTranslate:false,showOriginal:false,fontScale:1,profile:'balanced',readingDirection:'ltr',translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',glossary:{},overlayFont:'Georgia'}};
   window.failProbe=false;window.failClaudeProbe=true;window.allowPermission=true;window.claudeProbeCount=0;
   window.failGlobalToggle=false;
   const changedListeners=[];
@@ -15,7 +15,10 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
     set:async obj=>{Object.assign(db,structuredClone(obj));},remove:async keys=>{for(const k of typeof keys==='string'?[keys]:keys)delete db[k];}
    }},
    permissions:{request:async()=>window.allowPermission},
-   tabs:{query:async()=>[{id:1}],sendMessage:async()=>({ok:true,status:status()})},
+   tabs:{query:async()=>[{id:1}],sendMessage:async(_id,message)=>{
+    if(message.type==='settingsChanged') window.lastSettingsMessage=structuredClone(message.settings);
+    return {ok:true,status:status()};
+   }},
    runtime:{id:'test',sendMessage:async m=>{
     if(m.type==='setGlobalEnabled'){
      if(window.failGlobalToggle)return {ok:false,error:'Ayar kaydedilemedi.'};
@@ -48,6 +51,47 @@ const {chromium}=require('playwright'),fs=require('fs'),path=require('path'),ass
  await page.waitForFunction(()=>!document.querySelector('#controls').hidden);
  assert.equal(await power.getAttribute('aria-pressed'),'true');
  console.log('PASS Genel aç/kapat, sayfa kontrollerinin gizlenmesi ve kaydetme hatasından sonra yeniden açma.');
+ const styleMatch=page.getByRole('checkbox',{name:/Yazı stilini eşleştir/});
+ assert.equal(await styleMatch.isChecked(),true);
+ await styleMatch.uncheck();
+ await page.waitForFunction(()=>window.lastSettingsMessage?.matchTextStyle===false);
+ assert.equal(await page.evaluate(async()=>(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings'].matchTextStyle),false);
+ await styleMatch.check();
+ await page.waitForFunction(()=>window.lastSettingsMessage?.matchTextStyle===true);
+ console.log('PASS Yazı stili varsayılan açık, değişiklik yerelde saklanıp sayfaya iletilir.');
+ const matchColor=page.getByRole('checkbox',{name:/Yazı rengini eşleştir/});
+ assert.equal(await matchColor.isChecked(),true);
+ await matchColor.uncheck();
+ await page.waitForFunction(()=>window.lastSettingsMessage?.matchTextColor===false);
+ assert.equal(await styleMatch.isChecked(),true);
+ const fontChoice=page.locator('#overlayFontChoice'),font=page.locator('#overlayFont');
+ assert.equal(await fontChoice.inputValue(),'custom');
+ assert.equal(await font.inputValue(),'Georgia');
+ await fontChoice.selectOption('Bangers');
+ await page.waitForFunction(()=>window.lastSettingsMessage?.overlayFont==='Bangers');
+ assert.equal(await font.isHidden(),true);
+ assert.equal(await page.evaluate(async()=>(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings'].overlayFont),'Bangers');
+ await fontChoice.selectOption('custom');
+ assert.equal(await font.isVisible(),true);
+ await font.fill('  Comic Sans MS  ');
+ await font.press('Enter');
+ await page.waitForFunction(()=>window.lastSettingsMessage?.overlayFont==='Comic Sans MS');
+ assert.equal(await font.inputValue(),'Comic Sans MS');
+ assert.equal(await page.evaluate(async()=>(await chrome.storage.local.get('mangaflow.settings'))['mangaflow.settings'].overlayFont),'Comic Sans MS');
+ await font.fill('');
+ await font.press('Tab');
+ await page.waitForFunction(()=>window.lastSettingsMessage?.overlayFont==='');
+ assert.equal(await fontChoice.inputValue(),'');
+ assert.equal(await font.isHidden(),true);
+ await fontChoice.selectOption('@system');
+ await page.waitForFunction(()=>window.lastSettingsMessage?.overlayFont==='@system');
+ assert.equal(await fontChoice.inputValue(),'@system');
+ assert.equal(await font.isHidden(),true);
+ await fontChoice.selectOption('');
+ await page.waitForFunction(()=>window.lastSettingsMessage?.overlayFont==='');
+ await matchColor.check();
+ await page.waitForFunction(()=>window.lastSettingsMessage?.matchTextColor===true);
+ console.log('PASS Renk eşleştirme bağımsız. Önceki yerel font, paket fontu, sistem fontu ve otomatik seçim korunur.');
  await button.click();await page.waitForFunction(()=>document.querySelector('#toggleGemma').getAttribute('aria-pressed')==='true');assert.equal(await page.locator('#translationMode').inputValue(),'ollama');
  await button.click();await page.waitForFunction(()=>document.querySelector('#toggleGemma').getAttribute('aria-pressed')==='false');assert.equal(await page.locator('#translationMode').inputValue(),'opus');
  await page.evaluate(()=>window.failProbe=true);await button.click();await page.waitForFunction(()=>document.querySelector('#gemmaNote').textContent.includes('açılamadı'));assert.equal(await page.locator('#translationMode').inputValue(),'opus');

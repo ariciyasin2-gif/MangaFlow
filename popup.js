@@ -39,15 +39,26 @@ const DEFAULT_SETTINGS = {
   autoTranslate: true,
   showOriginal: false,
   fontScale: 1,
+  matchTextStyle: true,
+  matchTextColor: true,
+  overlayFont: "",
   profile: "balanced",
   readingDirection:'ltr',translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',allowOpusFallback:false,claudeModel:'claude-haiku-5-5',glossary:{},
   debugMock: false
 };
 const KEY = "mangaflow.settings";
 const ENABLED_KEY = "mangaflow.enabled";
+function normalizeOverlayFont(value) {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/u.test(value)) return "";
+  const name = value.trim();
+  return name.length <= 80 ? name : "";
+}
 function sanitizeSettings(raw) {
   const s = { ...DEFAULT_SETTINGS, ...raw ?? {} };
   s.fontScale = Math.min(1.6, Math.max(0.6, Number(s.fontScale) || 1));
+  s.matchTextStyle = s.matchTextStyle !== false;
+  s.matchTextColor = s.matchTextColor !== false;
+  s.overlayFont = normalizeOverlayFont(s.overlayFont);
   if (s.profile !== "fast" && s.profile !== "balanced") s.profile = "balanced";
   s.autoTranslate = !!s.autoTranslate;
   s.showOriginal = !!s.showOriginal;
@@ -69,6 +80,7 @@ let tabId;
 let timer;
 let globalEnabled = null;
 let globalBusy = false;
+let choosingLocalFont = false;
 async function send(msg) {
   if (tabId === void 0) return { ok: false, error: "Sekme bulunamadı" };
   try {
@@ -89,6 +101,9 @@ function render(status) {
   renderTranslationSettings(s);
   $("auto").checked = s.autoTranslate;
   $("showOriginal").checked = s.showOriginal;
+  $("matchTextStyle").checked = s.matchTextStyle !== false;
+  $("matchTextColor").checked = s.matchTextColor !== false;
+  renderOverlayFont(s.overlayFont);
   if (document.activeElement !== $("fontScale")) { $("fontScale").value = String(s.fontScale); showFontScale(s.fontScale); }
   $("profile").value = s.profile;
   $("readingDirection").value = s.readingDirection || "ltr";
@@ -108,6 +123,17 @@ ${(status.warnings||[]).join("\n")}`;
       return li;
     })
   );
+}
+function renderOverlayFont(value) {
+  if (choosingLocalFont) return;
+  const choice = $("overlayFontChoice");
+  const input = $("overlayFont");
+  const name = normalizeOverlayFont(value);
+  const known = name === "@system" || Array.from(choice.querySelector("optgroup").children).some(option => option.value === name);
+  const custom = !!name && !known;
+  choice.value = custom ? "custom" : name;
+  $("overlayFontCustom").hidden = !custom;
+  if (document.activeElement !== input) input.value = custom ? name : "";
 }
 function showFontScale(v) { $("fontScaleValue").textContent = "%" + Math.round(Number(v) * 100); }
 const ENGINE_NAMES = { opus: "OPUS-MT", chrome: "Chrome çevirisi", claude: "Claude API", ollama: "TranslateGemma 4B" };
@@ -289,6 +315,32 @@ async function init() {
   $("showOriginal").addEventListener("change", (e) => void change({ showOriginal: e.target.checked }));
   $("fontScale").addEventListener("input", (e) => showFontScale(e.target.value));
   $("fontScale").addEventListener("change", (e) => void change({ fontScale: Number(e.target.value) }));
+  $("matchTextStyle").addEventListener("change", (e) => void change({ matchTextStyle: e.target.checked }));
+  $("matchTextColor").addEventListener("change", (e) => void change({ matchTextColor: e.target.checked }));
+  $("overlayFontChoice").addEventListener("change", (e) => {
+    const overlayFont = e.target.value;
+    choosingLocalFont = overlayFont === "custom";
+    if (choosingLocalFont) {
+      $("overlayFontCustom").hidden = false;
+      $("overlayFont").focus();
+    } else {
+      $("overlayFontCustom").hidden = true;
+      $("overlayFont").value = "";
+      void change({ overlayFont });
+    }
+  });
+  $("overlayFont").addEventListener("change", (e) => {
+    const overlayFont = normalizeOverlayFont(e.target.value);
+    e.target.value = overlayFont;
+    choosingLocalFont = false;
+    void change({ overlayFont });
+  });
+  $("overlayFont").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      e.target.blur();
+    }
+  });
   $("profile").addEventListener("change", (e) => void change({ profile: e.target.value }));
   $("readingDirection").addEventListener("change", (e) => void change({ readingDirection: e.target.value }));
   $("clearCache").addEventListener("click", async () => {

@@ -4,6 +4,9 @@
     autoTranslate: true,
     showOriginal: false,
     fontScale: 1,
+    matchTextStyle: true,
+    matchTextColor: true,
+    overlayFont: '',
     profile: "balanced",
     readingDirection: "ltr",
     translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',allowOpusFallback:false,claudeModel:'claude-haiku-5-5',glossary:{},
@@ -14,6 +17,10 @@
   function sanitizeSettings(raw) {
     const s = { ...DEFAULT_SETTINGS, ...raw ?? {} };
     s.fontScale = Math.min(1.6, Math.max(0.6, Number(s.fontScale) || 1));
+    s.matchTextStyle = s.matchTextStyle !== false;
+    s.matchTextColor = s.matchTextColor !== false;
+    const family = typeof s.overlayFont === 'string' && !/[\x00-\x1f\x7f]/.test(s.overlayFont) ? s.overlayFont.trim() : '';
+    s.overlayFont = family.length <= 80 ? family : '';
     if (s.profile !== "fast" && s.profile !== "balanced") s.profile = "balanced";
     s.autoTranslate = !!s.autoTranslate;
     s.showOriginal = !!s.showOriginal;
@@ -518,7 +525,7 @@
       // Çizim çizgileri tek satırlık, düşük güvenli "ES", "NNN", "CaN A |" gibi sahte balonlar üretir.
       const words = (text.match(/\p{L}{3,}/gu) ?? []).length;
       if (group.length === 1 && confidence < singleLineConfidence && words < 2) continue;
-      out.push({ box, text, confidence, lineCount: group.length });
+      out.push({ box, text, confidence, lineCount: group.length, lines: group });
     }
     return sortReadingOrder(out, opts.rtl);
   }
@@ -584,7 +591,6 @@
   function abortIfNeeded(signal) {
     if (signal.aborted) throw new DOMException("İptal edildi", "AbortError");
   }
-  /** Balon kutularının altındaki zemin rengini küçültülmüş bir kopyadan örnekler (koyu zeminde koyu kutu + beyaz yazı). Hata olursa null döner. */
   async function dataBlob(data){try{return await (await fetch(data)).blob();}catch{
       const m=/^data:([^;,]*)(;base64)?,(.*)$/s.exec(data||'');if(!m)throw Error('Görsel verisi okunamadı');
       return new Blob([m[2]?Uint8Array.from(atob(m[3]),c=>c.charCodeAt(0)):new TextEncoder().encode(decodeURIComponent(m[3]))],{type:m[1]||'image/png'});}}
@@ -596,22 +602,53 @@
         const k=Math.min(1,800/Math.max(sw,sh)),c=new OffscreenCanvas(Math.max(1,Math.round(sw*k)),Math.max(1,Math.round(sh*k))),g2=c.getContext('2d');g2.fillStyle='#fff';g2.fillRect(0,0,c.width,c.height);g2.drawImage(bmp,sx,sy,sw,sh,0,0,c.width,c.height);
         const bytes=new Uint8Array(await (await c.convertToBlob({type:'image/jpeg',quality:0.85})).arrayBuffer());let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));out[bubbles[g[0]].id]=btoa(s);}}
     finally{bmp.close?.();}return out;}
-  async function sampleBalloonColors(data,bubbles){
-    const colors=globalThis.MangaFlowOverlay?.balloonColors;
-    if(!colors||typeof createImageBitmap!=='function'||typeof OffscreenCanvas!=='function'||!bubbles.length)return null;
-    let blob;try{blob=await (await fetch(data)).blob();}catch{
-      const m=/^data:([^;,]*)(;base64)?,(.*)$/s.exec(data||'');if(!m)return null;
-      blob=new Blob([m[2]?Uint8Array.from(atob(m[3]),c=>c.charCodeAt(0)):new TextEncoder().encode(decodeURIComponent(m[3]))],{type:m[1]||'image/png'});}
-    const probe=await createImageBitmap(blob);
-    const scale=Math.min(1,256/probe.width),W=Math.max(1,Math.round(probe.width*scale)),H=Math.max(1,Math.round(probe.height*scale));
-    const canvas=new OffscreenCanvas(W,H),g=canvas.getContext('2d',{willReadFrequently:true});g.drawImage(probe,0,0,W,H);probe.close?.();
-    return bubbles.map(b=>{
-      // Kaplama kutusuyla aynı dolgu (overlay-renderer: yatay %6, dikey %12).
-      const x0=Math.max(0,Math.floor((b.box.x-b.box.w*0.06)*W)),y0=Math.max(0,Math.floor((b.box.y-b.box.h*0.12)*H));
-      const x1=Math.min(W,Math.ceil((b.box.x+b.box.w*1.06)*W)),y1=Math.min(H,Math.ceil((b.box.y+b.box.h*1.12)*H));
-      if(x1<=x0||y1<=y0)return null;
-      return colors(g.getImageData(x0,y0,x1-x0,y1-y0).data);
-    });
+  /** Yerel, sınırlı boyutta piksel örnekleri. Balon zemini ve OCR satırlarının yazısı ayrı ölçülür. */
+  async function sampleBalloonAppearance(data, bubbles, signal) {
+    const appearance = globalThis.MangaFlowOverlay;
+    if (!appearance || typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function' || !bubbles.length) return bubbles;
+    const fonts = globalThis.MangaFlowFonts;
+    const matcher = globalThis.MangaFlowFontMatcher;
+    const candidates = matcher && fonts && bubbles.some(b => b.appearanceLines?.length) ? await fonts.candidates() : [];
+    abortIfNeeded(signal);
+    const bmp = await createImageBitmap(await dataBlob(data));
+    try {
+      const canvas = new OffscreenCanvas(384, 256);
+      const ctx = canvas.getContext('2d', {willReadFrequently: true});
+      if (!ctx) return bubbles;
+      const crop = (box, padX, padY, maxWidth, maxHeight) => {
+        const x = Math.max(0, Math.floor((box.x - padX * box.w) * bmp.width));
+        const y = Math.max(0, Math.floor((box.y - padY * box.h) * bmp.height));
+        const w = Math.min(bmp.width, Math.ceil((box.x + (1 + padX) * box.w) * bmp.width)) - x;
+        const h = Math.min(bmp.height, Math.ceil((box.y + (1 + padY) * box.h) * bmp.height)) - y;
+        if (w < 1 || h < 1) return null;
+        const scale = Math.min(1, maxWidth / w, maxHeight / h);
+        const dw = Math.max(1, Math.round(w * scale)), dh = Math.max(1, Math.round(h * scale));
+        ctx.clearRect(0, 0, dw, dh);
+        ctx.drawImage(bmp, x, y, w, h, 0, 0, dw, dh);
+        return ctx.getImageData(0, 0, dw, dh);
+      };
+      const styled = [];
+      for (const [i, {appearanceLines, ...balloon}] of bubbles.entries()) {
+        if (i % (candidates.length ? 6 : 12) === 0) {
+          // Uzun webtoon görselinde sekme, iptal mesajlarını arada işleyebilir.
+          if (i) await new Promise(resolve => setTimeout(resolve, 0));
+          abortIfNeeded(signal);
+        }
+        const pixels = crop(balloon.box, 0.06, 0.12, 128, 96);
+        const colors = pixels && appearance.balloonColors(pixels.data);
+        const lines = (appearanceLines || []).map(({box, text}) => ({imageData: crop(box, 0.04, 0.16, 384, 64), text}))
+          .filter(line => line.imageData);
+        const samples = lines.map(line => line.imageData);
+        const textStyle = appearance.estimateTextStyle?.(samples);
+        const inkColors = appearance.estimateInkColors?.(samples, colors?.bg);
+        const match = candidates.length >= 2 && matcher.match(lines.map(line => ({...line, inkColors})), candidates);
+        const mangaFont = match ? candidates.find(font => font.family === match)?.name : undefined;
+        styled.push({...balloon, bg: colors?.bg, fg: colors?.fg, textStyle, inkColors, mangaFont});
+      }
+      return styled;
+    } finally {
+      bmp.close();
+    }
   }
   /** İlk parça küçük tutulur ki okuyucu ilk balonu hemen görsün; sonrakiler bağlamı korumak için sırayla çevrilir. */
   const CHUNK_PLAN=[2,4];
@@ -659,7 +696,9 @@
       const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data))),b=>b.toString(16).padStart(2,'0')).join('');
       const key=digest;
       abortIfNeeded(signal);
-      let bubbles = await cache.get("ocr", key, ocr.version);
+      // Satır geometrisi ve görünüm bilgisi eklendiğinden önceki OCR kayıtları bir kez yenilenir.
+      const ocrCacheVersion = ocr.version + '-appearance3';
+      let bubbles = await cache.get("ocr", key, ocrCacheVersion);
       timing.ocrCacheHit=!!bubbles;const ocrStart=performance.now();
       if (!bubbles) {
         let res;img.__mfData=data;try{res = await ocr.recognize(img, signal);}finally{delete img.__mfData;}
@@ -668,15 +707,21 @@
         bubbles = grouped.map((g, i) => ({
           id: `${hash53(key)}-${i}`,
           box: normalizeBox(g.box, res.width, res.height),
+          appearanceLines: g.lines.filter(line => (line.text.match(/\p{L}/gu) || []).length >= 4)
+            .sort((a, b) => b.box.w - a.box.w).slice(0, 3)
+            .map(line => ({box: normalizeBox(line.box, res.width, res.height), text: line.text})),
           text: g.text,
           confidence: g.confidence
         }));
-        await cache.put("ocr", key, bubbles, ocr.version);
+        try {
+          bubbles = await sampleBalloonAppearance(data, bubbles, signal);
+        } catch {
+          abortIfNeeded(signal);
+        }
+        await cache.put("ocr", key, bubbles, ocrCacheVersion);
       }
       delete img.__mfData;timing.ocrMs=performance.now()-ocrStart;
       bubbles=sortReadingOrder(bubbles,this.deps.rtl);
-      if(bubbles.length){const colors=await sampleBalloonColors(data,bubbles).catch(()=>null);abortIfNeeded(signal);
-        if(colors)bubbles=bubbles.map((b,i)=>colors[i]?{...b,bg:colors[i].bg,fg:colors[i].fg}:b);}
       if (bubbles.length === 0){this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return [];}
       // Birden çok balona bölünmüş cümle tek parça çevrilir, Türkçesi balonlara paylaştırılır ("IS IT JUST ME," + "OR HAS THE VP...").
       const groups=Contract.continuationGroups(bubbles),expand=trs=>{const out=new Array(bubbles.length).fill(null);groups.forEach((g,k)=>{if(trs[k]==null)return;const parts=g.length>1?Contract.splitTranslation(trs[k],g.map(i=>bubbles[i].text)):[trs[k]];g.forEach((i,j)=>out[i]=parts[j]);});return out;};
@@ -783,6 +828,9 @@
       queue.setConcurrency(isGemma()&&settings.quickPreview?1:concurrencyFor(settings.profile));
       overlay.setShowOriginal(settings.showOriginal);
       overlay.setFontScale(settings.fontScale);
+      overlay.setMatchTextStyle(settings.matchTextStyle);
+      overlay.setMatchTextColor(settings.matchTextColor);
+      overlay.setOverlayFont(settings.overlayFont);
       if (settings.debugMock !== prevMock || settings.readingDirection!==prevDirection || JSON.stringify(Contract.options(settings))!==prevTranslation || generation === 0) {
         generation++;queue.cancelAll({includeRunning:true});
         translator.local?.destroy();translator = new RealTranslator(settings);
