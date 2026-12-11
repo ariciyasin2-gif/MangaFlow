@@ -40,7 +40,7 @@ const DEFAULT_SETTINGS = {
   showOriginal: false,
   fontScale: 1,
   profile: "balanced",
-  readingDirection:'ltr',ocrEngine:'paddle',translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,glossary:{},storyContext:'',
+  readingDirection:'ltr',ocrEngine:'paddle',translationMode:'opus',ollamaEnabled:false,ollamaEndpoint:'http://127.0.0.1:11434',ollamaModel:'qwen2.5:1.5b',allowOpusFallback:false,claudeModel:'claude-haiku-5-5',glossary:{},storyContext:'',
   debugMock: false
 };
 const KEY = "mangaflow.settings";
@@ -106,7 +106,7 @@ ${(status.warnings||[]).join("\n")}`;
   );
 }
 function showFontScale(v) { $("fontScaleValue").textContent = "%" + Math.round(Number(v) * 100); }
-const ENGINE_NAMES = { chrome: "Chrome çevirisi", opus: "OPUS-MT", ollama: "Ollama / Qwen", webgpu: "WebGPU / Qwen" };
+const ENGINE_NAMES = { chrome: "Chrome çevirisi", claude: "Claude API", opus: "OPUS-MT", ollama: "Ollama / Qwen", webgpu: "WebGPU / Qwen" };
 function chip(el, label, value) { const b = document.createElement("b"); b.textContent = value; el.replaceChildren(label + " · ", b); el.title = label + ": " + value; }
 // Kart: sayılar, ilerleme çubuğu, motor çipleri ve uyarılar (ayrıntılı metin "Gelişmiş > Teknik durum"da kalır).
 function renderProgress(status) {
@@ -176,7 +176,7 @@ function renderTranslationSettings(s){
  $('testOllama').disabled=!s.ollamaEnabled;
  const usable=!['unsupported','unavailable'].includes(chromeState);
  $('translationMode').querySelector('[value="chrome"]').disabled=!usable&&s.translationMode!=='chrome';
- $('prepareChrome').disabled=!usable||preparing;$('prepareChrome').hidden=s.translationMode!=='chrome'||chromeState==='available';$('chromeNote').hidden=s.translationMode!=='chrome';
+ $('prepareChrome').disabled=!usable||preparing;$('prepareChrome').hidden=s.translationMode!=='chrome'||chromeState==='available';$('chromeNote').hidden=s.translationMode!=='chrome';$('claudeBox').hidden=s.translationMode!=='claude';if(document.activeElement!==$('claudeModel'))$('claudeModel').value=s.claudeModel||'claude-haiku-5-5';
 }
 // Chrome yerleşik çeviri: dil paketi indirmesini Chrome yalnızca kullanıcı tıklamasıyla başlatır; bu yüzden düğme açılır penceredir.
 const chromeTranslator=globalThis.MangaFlowChrome?new globalThis.MangaFlowChrome.ChromeBuiltinTranslator(globalThis):null;let chromeState='checking',preparing=false;
@@ -188,6 +188,17 @@ async function prepareChrome(){if(!chromeTranslator||preparing)return;preparing=
 async function updateCapabilities(){try{const r=await chrome.runtime.sendMessage({type:'engine',op:'capabilities'});capabilities=r.ok?r.result:{supported:false,reason:r.error};}catch(e){capabilities={supported:false,reason:e.message};}
  $('capabilityNote').textContent=capabilities.reason+(capabilities.supported?' Bu sürümün gerçek manga testinde Qwen çıktısı doğrulanamadı; çalışan sürüm olarak sunulmaz.':'');$('translationMode').querySelector('[value="webgpu"]').textContent=capabilities.supported?'Qwen / WebGPU (deneysel)':'Qwen / WebGPU (bu cihazda yok)';renderTranslationSettings(await loadSettings());}
 // Ollama kapatılınca yalnızca Ollama modu OPUS'a döner; Chrome/OPUS seçimi korunur.
+const CLAUDE_KEY='mangaflow.claudeKey',CLAUDE_ORIGIN='https://api.anthropic.com/*';
+async function renderClaudeKey(){const key=(await chrome.storage.local.get(CLAUDE_KEY))[CLAUDE_KEY];$('claudeKey').value='';$('claudeKey').placeholder=key?'Kayıtlı: sk-ant-…'+key.slice(-4):'sk-ant-...';$('removeClaude').disabled=!key;return key;}
+async function saveClaude(){const typed=$('claudeKey').value.trim();
+  // İzin isteği tıklamanın hemen ardından yapılmalı (kullanıcı hareketi).
+  const granted=await chrome.permissions.request({origins:[CLAUDE_ORIGIN]});if(!granted){$('claudeNote').textContent='Claude API için erişim izni verilmedi.';return;}
+  if(typed&&!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(typed)){$('claudeNote').textContent='Bu bir Claude API anahtarına benzemiyor (sk-ant- ile başlamalı).';return;}
+  if(typed)await chrome.storage.local.set({[CLAUDE_KEY]:typed});if(!await renderClaudeKey()){$('claudeNote').textContent='Önce API anahtarını yapıştırın.';return;}
+  await change({translationMode:'claude',claudeModel:$('claudeModel').value});$('saveClaude').disabled=true;$('claudeNote').textContent='Claude sınanıyor…';
+  try{const r=await chrome.runtime.sendMessage({type:'claudeProbe'});$('claudeNote').textContent=r.ok?'Claude hazır ('+r.result.model+'). Deneme: “I\'m all ears.” → “'+r.result.sample+'”. Yeni görseller Claude ile çevrilir.':r.error;}
+  catch(e){$('claudeNote').textContent=e.message;}finally{$('saveClaude').disabled=false;}}
+async function removeClaude(){await chrome.storage.local.remove(CLAUDE_KEY);await renderClaudeKey();await change({translationMode:'opus'});$('claudeNote').textContent='Anahtar silindi; OPUS-MT kullanılıyor.';}
 async function modeWithoutOllama(){const m=(await loadSettings()).translationMode;return m==='ollama'?'opus':m;}
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -212,6 +223,8 @@ async function init() {
   $('grantImageOrigin').addEventListener('click',async()=>{try{const u=new URL($('imageOrigin').value);if(!['http:','https:'].includes(u.protocol))throw Error('HTTP veya HTTPS adresi girin');const granted=await chrome.permissions.request({origins:[u.origin+'/*']});$('errors').textContent=granted?'İzin verildi. Geçerli sayfayı çevir düğmesiyle yeniden deneyin.':'İzin verilmedi';}catch(e){$('errors').textContent=e.message;}});
   $('extensionOrigin').textContent='chrome-extension://'+chrome.runtime.id;
   $('translationMode').addEventListener('change',e=>void change({translationMode:e.target.value}));
+  $('saveClaude').addEventListener('click',()=>void saveClaude());$('removeClaude').addEventListener('click',()=>void removeClaude());
+  $('claudeModel').addEventListener('change',e=>void change({claudeModel:e.target.value}));void renderClaudeKey();
   $('allowOpusFallback').addEventListener('change',e=>void change({allowOpusFallback:e.target.checked}));
   $('ollamaEnabled').addEventListener('change',async e=>{try{if(e.target.checked){const current=globalThis.MangaFlowTranslation.options({ollamaEndpoint:$('ollamaEndpoint').value,ollamaModel:$('ollamaModel').value});const granted=await chrome.permissions.request({origins:[current.ollamaEndpoint+'/*']});if(!granted)throw Error('Yerel Ollama izni verilmedi.');await change({ollamaEndpoint:current.ollamaEndpoint,ollamaModel:current.ollamaModel,ollamaEnabled:true});}else await change({ollamaEnabled:false,translationMode:await modeWithoutOllama()});}catch(error){e.target.checked=false;$('ollamaNote').textContent=error.message;}});
   for(const id of ['ollamaEndpoint','ollamaModel'])$(id).addEventListener('change',async()=>{await change({[id]:$(id).value,ollamaEnabled:false,translationMode:await modeWithoutOllama()});$('ollamaNote').textContent='Ayar değişti. Bağlantıyı yeniden etkinleştirin.';});

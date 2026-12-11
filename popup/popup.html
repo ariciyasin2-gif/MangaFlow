@@ -70,12 +70,22 @@
           <select id="translationMode" title="OPUS-MT konuşma diline uygun çevirir; Chrome çevirisi daha az bellek kullanır (Chrome 138+)">
             <option value="opus">OPUS-MT (önerilen, daha doğal)</option>
             <option value="chrome">Chrome çevirisi (daha hafif)</option>
+            <option value="claude">Claude (kendi API anahtarınla)</option>
             <option value="ollama" disabled>Ollama / Qwen (kapalı)</option>
             <option value="webgpu" disabled>Qwen / WebGPU (deneysel)</option>
           </select>
         </label>
         <button id="prepareChrome" class="btn soft block">Chrome çevirisini hazırla</button>
         <p id="chromeNote" class="note info" aria-live="polite">Chrome yerleşik çeviri kontrol ediliyor. Çeviri bu bilgisayarda yapılır; konuşma metni çeviri sunucusuna gönderilmez. İngilizce→Türkçe dil paketini ilk kullanımda Chrome indirir.</p>
+        <div id="claudeBox" class="claude" hidden>
+          <p class="note">İsteğe bağlı. Açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir; ücret API hesabınızdan düşer (Haiku ile bölüm başına yaklaşık 1–2 sent). Claude hata verirse OPUS-MT kullanılır.</p>
+          <label class="field">API anahtarı<input id="claudeKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." /></label>
+          <label class="field">Claude modeli
+            <select id="claudeModel"><option value="claude-haiku-5-5">Haiku 5.5 (hızlı, ucuz, önerilen)</option><option value="claude-sonnet-5-5">Sonnet 5.5 (daha iyi, ~20 kat pahalı)</option><option value="claude-opus-5-5">Opus 5.5 (en iyi, ~40 kat pahalı)</option></select>
+          </label>
+          <div class="row"><button id="saveClaude" class="btn primary">Kaydet ve sına</button><button id="removeClaude" class="btn ghost danger">Anahtarı sil</button></div>
+          <p id="claudeNote" class="note info" aria-live="polite">Anahtar almak için console.anthropic.com adresinde hesap açın, bakiye yükleyin ve API Keys bölümünden anahtar oluşturun.</p>
+        </div>
         <label class="toggle"><span>OPUS-MT'ye dönüş<small>Seçilen motor hata verirse OPUS-MT kullan</small></span><input type="checkbox" id="allowOpusFallback" class="switch" /></label>
       </section>
 

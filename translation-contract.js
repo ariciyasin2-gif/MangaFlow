@@ -5,7 +5,8 @@
   // Chrome's built-in on-device Translator API. The provider appends the browser major version, since the model ships with Chrome.
   // The offscreen engine (translation-worker) never receives this mode; content.js maps it to OPUS when the API is unusable.
   const CHROME = Object.freeze({ id: "chrome", model: "chrome-builtin-translator/en-tr", version: "chrome-translator-v1" });
-  const MODES = Object.freeze(["chrome", "opus", "ollama", "webgpu"]);
+  const MODES = Object.freeze(["chrome", "opus", "ollama", "webgpu", "claude"]);
+  const CLAUDE_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
   const QWEN = Object.freeze({ id: "webgpu", model: "onnx-community/Qwen2.5-0.5B-Instruct", version: "22942cb7d7ba4cc81bb4673549ca4d4614469b5e-q4f16" });
   function glossary(raw) {
     const entries = typeof raw === "string" ? raw.split(/\r?\n/).filter(Boolean).map(line => { const i = line.indexOf("="); return i < 0 ? [line.trim(), line.trim()] : [line.slice(0, i).trim(), line.slice(i + 1).trim()]; }) : Object.entries(raw || {});
@@ -19,7 +20,7 @@
     if (endpoint.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== "/") throw Error("Ollama adresi yalnızca yerel bilgisayarın HTTP kök adresi olabilir.");
     const model = raw.ollamaModel || "qwen2.5:1.5b";
     if (!/^qwen2\.5:(0\.5b|1\.5b|7b)$/.test(model)) throw Error("Desteklenen Ollama modelleri: qwen2.5:0.5b, qwen2.5:1.5b, qwen2.5:7b.");
-    return { translationMode: mode, ollamaEnabled: raw.ollamaEnabled === true, ollamaEndpoint: endpoint.origin, ollamaModel: model, allowOpusFallback: raw.allowOpusFallback === true, glossary: glossary(raw.glossary), storyContext: String(raw.storyContext || "").slice(0, 2000) };
+    return { translationMode: mode, ollamaEnabled: raw.ollamaEnabled === true, ollamaEndpoint: endpoint.origin, ollamaModel: model, allowOpusFallback: raw.allowOpusFallback === true, claudeModel: CLAUDE_MODELS.includes(raw.claudeModel) ? raw.claudeModel : CLAUDE_MODELS[0], glossary: glossary(raw.glossary), storyContext: String(raw.storyContext || "").slice(0, 2000) };
   }
   function normalizeRequest(raw) {
     if (!Array.isArray(raw?.balloons) || !raw.balloons.length || raw.balloons.length > 256) throw Error("Çeviri isteğinde 1–256 konuşma balonu olmalıdır.");

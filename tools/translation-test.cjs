@@ -38,5 +38,23 @@ assert.equal(C.joinSources(['ALL I WANTED WAS...','...A SIMPLE, CAREFREE LIFE...
 const parts=C.splitTranslation('Bana mı öyle geliyor, yoksa başkan yardımcısı son zamanlarda mucizevi bir dönüşüm mü geçirdi?',['IS IT JUST ME,','OR HAS THE VP UNDERGONE A MIRACULOUS','TRANSFORMATION LATELY?']);
 assert.equal(parts.length,3);assert.equal(parts[0],'Bana mı öyle geliyor,');assert.equal(parts.join(' '),'Bana mı öyle geliyor, yoksa başkan yardımcısı son zamanlarda mucizevi bir dönüşüm mü geçirdi?');
 assert.equal(C.splitTranslation('Tamam.',['A B C,','D E F']).join('|'),'Tamam.|…');});
+const {ClaudeClient,engineFor}=await import('../claude-client.js');
+await test('Claude isteği anahtarı başlıkta, kırpıntıları görsel olarak gönderir ve yanıtı doğrular',async()=>{let url,init;const client=new ClaudeClient(async(u,i)=>{url=u;init=i;const body=JSON.parse(i.body);return Response.json({stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify({translations:body.messages[0].content.length&&[{id:'a',text:'Jinwoo, arkamda kal! 3 dakikamız var.'},{id:'b',text:'gölge ordusunu koruyacağım.'}]})}],usage:{input_tokens:900,output_tokens:60}});});
+  const r=await client.translate('sk-ant-test','claude-haiku-5-5',request,{a:'QUJD',b:'not base64!'});const body=JSON.parse(init.body);
+  assert.equal(url,'https://api.anthropic.com/v1/messages');assert.equal(init.headers['x-api-key'],'sk-ant-test');assert.equal(init.credentials,'omit');assert.equal(body.model,'claude-haiku-5-5');assert.equal(body.output_config.effort,'low');assert.equal(body.output_config.format.type,'json_schema');assert.ok(!('temperature' in body));
+  const images=body.messages[0].content.filter(c=>c.type==='image');assert.equal(images.length,1,'geçersiz kırpıntı gönderilmez');assert.equal(images[0].source.data,'QUJD');
+  const meta=JSON.parse(body.messages[0].content[0].text);assert.equal(meta.balloons[0].ocr_text,request.balloons[0].text);assert.equal(meta.previous[0].translation,'Suho nerede?');assert.ok(!init.body.includes('sk-ant-test'),'anahtar gövdede yok');
+  assert.deepEqual(r.translations,['Jinwoo, arkamda kal! 3 dakikamız var.','gölge ordusunu koruyacağım.']);assert.deepEqual(r.engine,engineFor('claude-haiku-5-5'));});
+await test('Claude hataları Türkçe ve anlaşılır; ad kaybeden çıktı reddedilir; şemasız modelde bir kez yeniden denenir',async()=>{
+  const fail=(status,message)=>new ClaudeClient(async()=>Response.json({type:'error',error:{message}},{status}));
+  await assert.rejects(()=>fail(401,'invalid x-api-key').translate('k','claude-haiku-5-5',request),/anahtarı geçersiz/);
+  await assert.rejects(()=>fail(400,'Your credit balance is too low').translate('k','claude-haiku-5-5',request),/bakiyesi yetersiz/);
+  await assert.rejects(()=>fail(429,'rate').translate('k','claude-haiku-5-5',request),/429/);
+  const bad=new ClaudeClient(async()=>Response.json({stop_reason:'end_turn',content:[{type:'text',text:'{"translations":[{"id":"a","text":"Arkamda kal! 3 dakikamız var."},{"id":"b","text":"Gölge ordusunu koruyacağım."}]}'}]}));
+  await assert.rejects(()=>bad.translate('k','claude-haiku-5-5',request),/karakter adı/);
+  await assert.rejects(()=>new ClaudeClient(async()=>Response.json({stop_reason:'refusal',content:[]})).translate('k','claude-haiku-5-5',request),/reddetti/);
+  let n=0;const retry=new ClaudeClient(async(u,i)=>{n++;const body=JSON.parse(i.body);if(body.output_config.format)return Response.json({type:'error',error:{message:'output_config.format is not supported'}},{status:400});return Response.json({stop_reason:'end_turn',content:[{type:'text',text:'```json\n{"translations":[{"id":"probe","text":"Dinliyorum."}]}\n```'}]});});
+  assert.equal(await retry.probe('k','claude-haiku-5-5'),'Dinliyorum.');assert.equal(n,2);assert.equal(await retry.probe('k','claude-haiku-5-5'),'Dinliyorum.');assert.equal(n,3,'ikinci istekte şema denenmez');
+  assert.equal(C.options({translationMode:'claude'}).translationMode,'claude');assert.equal(C.options({}).claudeModel,'claude-haiku-5-5');assert.equal(C.options({claudeModel:'gpt-4'}).claudeModel,'claude-haiku-5-5');});
 fs.writeFileSync(path.join(__dirname,'translation-results.json'),JSON.stringify(tests,null,2));console.log('NOT: Protokol yanıtları gerçek Qwen kalite testi değildir.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

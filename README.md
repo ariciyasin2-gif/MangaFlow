@@ -31,6 +31,16 @@
 5. Yapboz simgesinden MangaFlow'u sabitleyin. Varsayılan çeviri motoru **OPUS-MT**'dir (konuşma diline daha uygun). Belleği az olan bilgisayarlarda menüden **Chrome çevirisini hazırla** ile daha hafif Chrome çevirisine geçebilirsiniz (Chrome 138+).
 6. Bir manga/webtoon bölümünde MangaFlow → **Bu sayfada etkinleştir** deyin, izin isterse **İzin ver**. Aşağı kaydırdıkça balonlar Türkçeye çevrilir.
 
+### İsteğe bağlı: Claude ile daha anlamlı çeviri
+
+Menüde **Çeviri motoru → Claude (kendi API anahtarınla)** seçilebilir. Claude balonları kırpılmış görüntüleriyle birlikte görür: süslü yazıdaki OCR hatalarını düzeltir, deyimleri anlamına göre çevirir, konuşmanın tonunu ve sen/siz kullanımını korur.
+
+1. [console.anthropic.com](https://console.anthropic.com) adresinde hesap açın (claude.ai aboneliğinden ayrıdır; abonelik bu iş için kullanılamaz) ve birkaç dolar bakiye yükleyin.
+2. **API Keys** bölümünden anahtar oluşturun, MangaFlow menüsündeki alana yapıştırıp **Kaydet ve sına**'ya tıklayın.
+3. Model: **Haiku 5.5** hızlı ve ucuzdur (bölüm başına yaklaşık 1–2 sent, tahmini); Sonnet 5.5 ve Opus 5.5 daha iyi ama daha pahalıdır.
+
+Bu mod açıkken balon metinleri ve balonların kırpılmış görüntüleri Anthropic'e gönderilir. Anahtar yalnızca tarayıcınızda saklanır ve sayfaya hiç verilmez. Claude hata verirse (bakiye bitti, internet yok) o görsel otomatik olarak OPUS-MT ile çevrilir.
+
 Görseller başka bir alan adından geliyorsa menüde **Görsel sunucusuna izin ver ve çevir** düğmesi çıkar. 8 GB RAM yeterlidir; okurken gereksiz sekmeleri kapatmak akıcılığı artırır.
 
 ## Geliştirici kurulumu
