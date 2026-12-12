@@ -6,10 +6,32 @@ const pending=new Map(),jobs=new Map();let tw,idle;
 const IDLE_UNLOAD=600000;
 function scheduleUnload(){clearTimeout(idle);idle=setTimeout(()=>{if(activeId||pending.size||!tw)return;tw.terminate();tw=null;state='Çeviri motoru boşta; bellek boşaltıldı';},IDLE_UNLOAD);}
 function spawn(){tw=new Worker('translation-worker.js',{type:'module'});const worker=tw;
-tw.onmessage=async({data:m})=>{if(m.rpcId){const requestId=activeId;try{const r=await chrome.runtime.sendMessage({type:'ollamaRpc',operation:m.operation,...m.payload,requestId});if(tw===worker)worker.postMessage({rpcId:m.rpcId,...(r.ok?{result:r.result}:{error:r.error})});}catch(e){if(tw===worker)worker.postMessage({rpcId:m.rpcId,error:e.message});}return;}
+tw.onmessage=async({data:m})=>{
+if(tw!==worker)return;
+if(m.rpcId){
+  const requestId=pending.get(m.job)?.requestId;
+  if(!requestId){
+    worker.postMessage({rpcId:m.rpcId,error:'İptal edildi'});
+    return;
+  }
+  try{
+    const r=await chrome.runtime.sendMessage({type:'ollamaRpc',operation:m.operation,...m.payload,requestId});
+    if(tw===worker)worker.postMessage({rpcId:m.rpcId,...(r.ok?{result:r.result}:{error:r.error})});
+  }catch(e){
+    if(tw===worker)worker.postMessage({rpcId:m.rpcId,error:e.message});
+  }
+  return;
+}
 if(m.progress){const p=m.progress;state='Model yükleniyor: '+(p.file||'hazırlanıyor')+' '+(p.progress?Math.round(p.progress)+'%':'');return;}
 const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error)):p.resolve(m.result);state=m.error||'Çeviri hazır';}};
-tw.onerror=e=>{for(const p of pending.values())p.reject(Error('Çeviri worker başlatılamadı: '+(e.message||'ayrıntı yok')));pending.clear();};}
+tw.onerror=e=>{
+  if(tw!==worker)return;
+  worker.terminate();
+  tw=null;
+  state='Çeviri çalışanı durdu: '+(e.message||'ayrıntı yok');
+  for(const p of pending.values())p.reject(Error(state));
+  pending.clear();
+};}
 // Normal iptal (sayfa kaydırıldı) yüklü modeli korur: worker'a yalnızca bu işi bırakmasını söyler.
 // Worker'ı sonlandırmak ~500 MB modelin yeniden yüklenmesine yol açar; bu yalnızca zaman aşımında yapılır.
 function cancelTranslation(requestId,hard,job){void chrome.runtime.sendMessage({type:'ollamaCancel',requestId}).catch(()=>{});
@@ -25,6 +47,14 @@ lanes[lane]=lanes[lane].catch(()=>{}).then(async()=>{let abort,deadline,timedOut
 abort=()=>{if(lane==='ocr'){if(timedOut)cancelPaddle();}else cancelTranslation(id,timedOut,job);state='İşlem iptal edildi';};signal.addEventListener('abort',abort,{once:true});
 deadline=setTimeout(()=>{timedOut=true;controller.abort();},m.op==='ocr'?300000:m.op==='describe'?60000:180000);
 let result;if(m.op==='ocr')result=await recognizePaddle(m.data,signal,s=>state=s);else if(m.op==='warmupOcr'){await interrupted(warmupPaddle(s=>state=s),signal);result=true;}
-else{if(!tw)spawn();result=await interrupted(new Promise((resolve,reject)=>{job=++seq;pending.set(job,{resolve,reject});tw.postMessage({id:job,op:m.op,request:m.request,options:m.options,expected:m.expected});}),signal);}
+else{if(!tw)spawn();result=await interrupted(new Promise((resolve,reject)=>{job=++seq;pending.set(job,{resolve,reject,requestId:id});tw.postMessage({id:job,op:m.op,request:m.request,options:m.options,expected:m.expected});}),signal);}
 if(signal.aborted)throw new DOMException('İptal edildi','AbortError');reply({ok:true,result});
-}catch(e){reply({ok:false,error:timedOut?'İşlem zaman aşımına uğradı; çalışan motor durduruldu.':(m.op==='ocr'?'OCR: ':'')+(e.message||String(e))});}finally{clearTimeout(deadline);signal.removeEventListener('abort',abort);jobs.delete(id);if(lane==='tr'){activeId=null;scheduleUnload();}waiting--;}});return true;});
+}catch(e){reply({ok:false,error:timedOut?'İşlem zaman aşımına uğradı; çalışan motor durduruldu.':(m.op==='ocr'?'OCR: ':'')+(e.message||String(e))});}
+finally{
+  clearTimeout(deadline);
+  if(abort)signal.removeEventListener('abort',abort);
+  if(job)pending.delete(job);
+  jobs.delete(id);
+  if(lane==='tr'){activeId=null;scheduleUnload();}
+  waiting--;
+}});return true;});

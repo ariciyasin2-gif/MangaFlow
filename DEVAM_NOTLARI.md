@@ -1,4 +1,12 @@
-# MangaFlow 0.4.5
+# MangaFlow 0.4.6
+
+**Görsel işleme ve kuyruk.** Çakışan metinleri ayıklama ve yakın satırları birleştirme hızlandırıldı. Aynı görselin birden çok kopyası tek işi paylaşır. Sayaçlar sayfadaki güncel görselleri sayar. Kaynağı değişen veya kaldırılan görsellerin eski kutuları temizlenir.
+
+**Ön çeviri ve bellek.** Chrome ön çevirisi ve TranslateGemma, aynı görsel için OCR sonuçlarını bellekte paylaşır. İki önbelleğin temizlik sayaçları bağımsızdır. Tekrarlanan OCR hazırlığı ve gereksiz font ölçümleri azaltıldı. İptal edilen işlerin arka plandaki görsel isteği de durdurulur.
+
+**Doğrulama.** Kaynak klasöründe `npm test`, `npm run check`, `npm run test:ui`, `npm run test:toggle` ve `npm run test:browser` çalıştırılabilir. Tarayıcı testi yerel PaddleOCR ve OPUS-MT modellerini kullanır. Ollama ve Claude için varsayılan kontroller örnek yanıtlarla çalışır.
+
+## 0.4.5
 
 **Manga fontları.** **Okuma → Yazı tipi** menüsünde Bangers, Bungee, Comic Relief, Kalam ve Patrick Hand yer alır. Beşi de çevrimdışı çalışır ve Türkçe karakterleri içerir. Menüden sistem yazı tipi veya cihazda kurulu bir font da seçilebilir.
 

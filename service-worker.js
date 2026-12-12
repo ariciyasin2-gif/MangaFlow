@@ -6,6 +6,7 @@ const ENABLED_KEY = 'mangaflow.enabled';
 const CONTENT_SCRIPTS = ['translation-contract.js','chrome-translator.js','manga-fonts.js','font-matcher.js','overlay-renderer.js','content.js'];
 const PAUSED = 'MangaFlow kapalı.';
 let engineInit;
+const imageDownloads = new Map();
 let powerChange = Promise.resolve();
 let activeWork = new AbortController();
 
@@ -82,6 +83,10 @@ if(m.type==='setGlobalEnabled'){
   if(s.id!==chrome.runtime.id||s.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup/popup.html')||typeof m.enabled!=='boolean')throw Error('Geçersiz açma/kapatma isteği.');
   return setGlobalEnabled(m.enabled);
 }
+if (m.type === 'cancelImage') {
+  imageDownloads.get(m.requestId)?.abort();
+  return {ok: true};
+}
 if(m.type==='engine'&&m.op==='cancel'){
   if(!await chrome.offscreen.hasDocument())return {ok:true};
   return chrome.runtime.sendMessage({...m,target:'engine'}).catch(()=>({ok:true}));
@@ -92,11 +97,46 @@ if(m.type==='mangaFont'){
   if(s.id!==chrome.runtime.id)throw Error('Yetkisiz yazı tipi isteği.');
   const result=await readMangaFont(m.name);signal.throwIfAborted();return {ok:true,result};
 }
+if (m.type === 'engine' && m.op === 'state') {
+  if (!await chrome.offscreen.hasDocument()) return {ok: true, result: 'Motorlar ilk görselde yüklenir'};
+  return chrome.runtime.sendMessage({target: 'engine', op: 'state'});
+}
 if(m.type==='engine'){await ensureEngine(signal);signal.throwIfAborted();return chrome.runtime.sendMessage({...m,target:'engine'});}
 // Chrome yerleşik çeviri, içerik betiğinde kullanılamazsa eklenti kökenindeki offscreen belgesinde denenir.
 if(m.type==='chromeTranslator'){if(!['availability','translate'].includes(m.op))throw Error('Bilinmeyen Chrome çeviri işlemi');await ensureEngine(signal);signal.throwIfAborted();return chrome.runtime.sendMessage({type:m.type,op:m.op,request:m.request,target:'chromeTranslator'});}
-if(m.type==='imageData'){const u=new URL(m.url);if(!['https:','http:'].includes(u.protocol))throw Error('Desteklenmeyen görsel adresi');if(!await chrome.permissions.contains({origins:[u.origin+'/*']}))throw Error('Görsel alan adı için erişim izni gerekli: '+u.origin);const r=await fetch(u.href,{credentials:'omit',signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});if(!r.ok)throw Error('Görsel HTTP '+r.status);const b=await r.arrayBuffer();if(b.byteLength>24*1024*1024)throw Error('Görsel 24 MB sınırını aşıyor');let binary='';for(let i=0;i<b.byteLength;i+=32768)binary+=String.fromCharCode(...new Uint8Array(b,i,Math.min(32768,b.byteLength-i)));return {ok:true,result:'data:'+ (r.headers.get('content-type')||'image/png')+';base64,'+btoa(binary)};}return null;};
-if(!['setGlobalEnabled','inject','engine','chromeTranslator','imageData','mangaFont'].includes(m.type))return false;run().then(reply).catch(e=>reply({ok:false,error:e.message}));return true;});
+if (m.type === 'imageData') {
+  const url = new URL(m.url);
+  if (!['https:', 'http:'].includes(url.protocol)) throw Error('Desteklenmeyen görsel adresi');
+  const controller = new AbortController();
+  const requestId = m.requestId || crypto.randomUUID();
+  imageDownloads.set(requestId, controller);
+  try {
+    const allowed = await chrome.permissions.contains({origins: [url.origin + '/*']});
+    if (!allowed) throw Error('Görsel alan adı için erişim izni gerekli: ' + url.origin);
+    const download = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(30000)]);
+    download.throwIfAborted();
+    const response = await fetch(url.href, {credentials: 'omit', signal: download});
+    if (!response.ok) throw Error('Görsel HTTP ' + response.status);
+    const limit = 24 * 1024 * 1024;
+    if (Number(response.headers.get('content-length')) > limit) {
+      controller.abort();
+      throw Error('Görsel 24 MB sınırını aşıyor');
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length > limit) throw Error('Görsel 24 MB sınırını aşıyor');
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 32768) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    }
+    const mime = response.headers.get('content-type') || 'image/png';
+    return {ok: true, result: 'data:' + mime + ';base64,' + btoa(binary)};
+  } finally {
+    imageDownloads.delete(requestId);
+  }
+}
+return null;
+};
+if(!['setGlobalEnabled','inject','engine','chromeTranslator','imageData','cancelImage','mangaFont'].includes(m.type))return false;run().then(reply).catch(e=>reply({ok:false,error:e.message}));return true;});
 async function register(){const p=await chrome.permissions.getAll();const matches=(p.origins||[]).filter(x=>/^https?:/.test(x)&&!x.includes('huggingface')&&!x.includes('xethub')&&!/localhost|127\.0\.0\.1|\[::1\]|api\.anthropic\.com/.test(x));await chrome.scripting.unregisterContentScripts();if(matches.length)await chrome.scripting.registerContentScripts([{id:'mangaflow-sites',matches,js:CONTENT_SCRIPTS,runAt:'document_idle'}]);}
 chrome.permissions.onAdded.addListener(()=>void register());chrome.permissions.onRemoved.addListener(()=>void register());chrome.runtime.onInstalled.addListener(()=>void register());
 const ollamaClient=new OllamaClient(),ollamaJobs=new Map();

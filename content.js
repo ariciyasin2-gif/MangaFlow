@@ -168,7 +168,7 @@
       this.limits = limits;
     }
     dbp;
-    putsSincePrune = 0;
+    putsSincePrune = {ocr: 0, tr: 0};
     db() {
       if (!this.dbp) {
         this.dbp = new Promise((res, rej) => {
@@ -198,8 +198,11 @@
         await done(tx);
         return void 0;
       }
-      rec.lastUsed = Date.now();
-      s.put(rec);
+      const now = Date.now();
+      if (now - rec.lastUsed >= 60000 || now < rec.lastUsed) {
+        rec.lastUsed = now;
+        s.put(rec);
+      }
       await done(tx);
       return rec.value;
     }
@@ -209,8 +212,8 @@
       const rec = { key, value, version, size: JSON.stringify(value).length + key.length, lastUsed: Date.now() };
       tx.objectStore(store).put(rec);
       await done(tx);
-      if (++this.putsSincePrune >= 50) {
-        this.putsSincePrune = 0;
+      if (++this.putsSincePrune[store] >= 50) {
+        this.putsSincePrune[store] = 0;
         await this.prune(store).catch(() => {
         });
       }
@@ -260,7 +263,13 @@
   // Motor kuyruğu dolu (busy) geçicidir (ör. birden çok sekme): kalıcı hata sayılmaz, yeniden denenir.
   async function engine(op,payload,signal){const requestId=crypto.randomUUID();const cancel=()=>{void chrome.runtime.sendMessage({type:'engine',op:'cancel',requestId}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});try{if(signal)abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'engine',op,requestId,...payload});if(signal)abortIfNeeded(signal);if(!r?.ok)throw r?.busy?new Error(r.error):new PermanentError(r?.error||'Motor yanıt vermedi');return r.result;}finally{signal?.removeEventListener('abort',cancel);}}
   // OCR önbelleği sürüm taşır; model değişince eski sonuçlar kullanılmaz.
-  class RealOcr {id='PP-OCR (PaddleOCR) / İngilizce';version='ppocr-v6tdet-en5rec-v2';async recognize(img,signal){abortIfNeeded(signal);const r=await engine('ocr',{data:img.__mfData},signal);abortIfNeeded(signal);return r;}}
+  class RealOcr {
+    id = 'PP-OCR (PaddleOCR) / İngilizce';
+    version = 'ppocr-v6tdet-en5rec-v2';
+    recognize(data, signal) {
+      return engine('ocr', {data}, signal);
+    }
+  }
   const Contract=globalThis.MangaFlowTranslation;
   // Offscreen motoru 'chrome' modunu tanımaz: Chrome yerleşik çeviri kullanılamadığında OPUS-MT seçeneğiyle çağrılır.
   function engineOptions(settings){return ['chrome','claude'].includes(settings.translationMode)?{...settings,translationMode:'opus'}:settings;}
@@ -313,6 +322,7 @@
       this.minH = opts.minHeight ?? 300;
     }
     states = /* @__PURE__ */ new Map();
+    loading = new Map();
     ioVisible;
     ioNear;
     mo;
@@ -352,8 +362,8 @@
       this.ioVisible = this.ioNear = void 0;
       this.mo = void 0;
       if (this.pruneTimer) clearInterval(this.pruneTimer);
-      for (const [img,s] of this.states){img.removeEventListener("load",s.onLoad);this.opts.onRemove(img);}
-      this.states.clear();
+      for (const img of this.loading.keys()) this.stopWaiting(img);
+      for (const img of this.states.keys()) this.drop(img);
     }
     /** İzlenen görseller ve güncel öncelikleri. */
     tracked() {
@@ -366,17 +376,33 @@
       if (this.opts.ignore?.(img)) return false;
       return img.complete && img.naturalWidth >= this.minW && img.naturalHeight >= this.minH;
     }
+    stopWaiting(img) {
+      const listener = this.loading.get(img);
+      if (!listener) return;
+      img.removeEventListener("load", listener);
+      img.removeEventListener("error", listener);
+      this.loading.delete(img);
+    }
     consider(img) {
-      if (this.states.has(img)) return;
+      if (!this.ioVisible || !img.isConnected || this.states.has(img)) return;
       if (!this.isCandidate(img)) {
-        if (!img.complete && !this.opts.ignore?.(img)) {
-          img.addEventListener("load", () => this.consider(img), { once: true });
+        if (!img.complete && !this.loading.has(img) && !this.opts.ignore?.(img)) {
+          const listener = event => {
+            this.stopWaiting(img);
+            if (event.type === "load") this.consider(img);
+          };
+          this.loading.set(img, listener);
+          img.addEventListener("load", listener);
+          img.addEventListener("error", listener);
         }
         return;
       }
       // Bazı okuyucular (webtoons) geri kaydırmada src'yi aynı değerle yeniden atar ve 'load' tekrar tetiklenir: adres değişmediyse görsel aynıdır, kutular silinmez.
       const onLoad=()=>{const st=this.states.get(img);if(st&&st.src===(img.currentSrc||img.src))return;this.drop(img);this.consider(img);};img.addEventListener('load',onLoad);
-      this.states.set(img, { onLoad, visible: false, near: false, prio: null, src: img.currentSrc || img.src });
+      this.stopWaiting(img);
+      const src = img.currentSrc || img.src;
+      this.states.set(img, { onLoad, visible: false, near: false, prio: null, src,
+        key: imageKey(src, img.naturalWidth, img.naturalHeight) });
       this.ioVisible?.observe(img);
       this.ioNear?.observe(img);
     }
@@ -384,14 +410,14 @@
       const s = this.states.get(img);
       if (s && s.src === (img.currentSrc || img.src)) return;
       this.drop(img);
-      if (img.complete) this.consider(img);
-      else img.addEventListener("load", () => this.consider(img), { once: true });
+      this.consider(img);
     }
     drop(img) {
+      this.stopWaiting(img);
       const state=this.states.get(img);if(!state)return;img.removeEventListener("load",state.onLoad);this.states.delete(img);
       this.ioVisible?.unobserve(img);
       this.ioNear?.unobserve(img);
-      this.opts.onRemove(img);
+      this.opts.onRemove(img, state.key);
     }
     scanNode(n) {
       if (n instanceof HTMLImageElement) this.consider(n);
@@ -408,6 +434,7 @@
     }
     prune() {
       for (const img of [...this.states.keys()]) if (!img.isConnected) this.drop(img);
+      for (const img of this.loading.keys()) if (!img.isConnected) this.stopWaiting(img);
     }
     onIo(entries, kind) {
       for (const e of entries) {
@@ -486,11 +513,15 @@
   function groupLines(lines, opts = {}) {
     const { minConfidence = 45, minLineConfidence = 30, minLetters = 2, gapFactor = 0.9, overlapRatio = 0.25, singleLineConfidence = 70 } = opts;
     const ls = lines.filter((l) => l.text.trim().length > 0 && l.confidence >= minLineConfidence && l.box.w > 0 && l.box.h > 0 && looksLikeText(l.text));
+    // Dikey komşuları tararken eşit koordinatlı balonların özgün sırasını koru.
+    const byY = ls.map((_, index) => index).sort((a, b) => ls[a].box.y - ls[b].box.y);
     const uf = new UnionFind(ls.length);
-    for (let i = 0; i < ls.length; i++) {
-      for (let j = i + 1; j < ls.length; j++) {
-        const a = ls[i].box;
+    for (let first = 0; first < byY.length; first++) {
+      const i = byY[first], a = ls[i].box;
+      for (let second = first + 1; second < byY.length; second++) {
+        const j = byY[second];
         const b = ls[j].box;
+        if (b.y > a.y + a.h * (1 + gapFactor)) break;
         const ho = horizontalOverlap(a, b);
         if (ho / Math.min(a.w, b.w) < overlapRatio) continue;
         // Balonun yanındaki büyük SFX ("WHOOSH") satır yüksekliğiyle ayrılır: aynı balonun satırları benzer boydadır.
@@ -547,22 +578,31 @@
   }
   function dedupeBubbles(items) {
     const kept = [];
+    const normalized = [];
     for (const it of items) {
       const n = normalizeText(it.text);
       let merged = false;
       for (let k = 0; k < kept.length; k++) {
         const other = kept[k];
-        const on = normalizeText(other.text);
+        const a = it.box, b = other.box;
+        if (a.y >= b.y + b.h || b.y >= a.y + a.h || a.x >= b.x + b.w || b.x >= a.x + a.w) continue;
+        const on = normalized[k];
         const o = iou(it.box, other.box);
         const same = n === on && verticalOverlap(it.box, other.box) > 0 && horizontalOverlap(it.box, other.box) > 0;
         const contained = o > 0.2 && n.length > 0 && on.length > 0 && (n.includes(on) || on.includes(n));
         if (o > 0.5 || same || contained) {
-          if (n.length > on.length) kept[k] = it;
+          if (n.length > on.length) {
+            kept[k] = it;
+            normalized[k] = n;
+          }
           merged = true;
           break;
         }
       }
-      if (!merged) kept.push(it);
+      if (!merged) {
+        kept.push(it);
+        normalized.push(n);
+      }
     }
     return kept;
   }
@@ -584,9 +624,6 @@
   function imageKey(url, naturalWidth, naturalHeight) {
     const clean = url.split("#")[0] ?? url;
     return `${hash53(clean)}-${naturalWidth}x${naturalHeight}`;
-  }
-  function textKey(text) {
-    return hash53(text.trim().replace(/\s+/g, " "));
   }
   function abortIfNeeded(signal) {
     if (signal.aborted) throw new DOMException("İptal edildi", "AbortError");
@@ -677,9 +714,6 @@
     constructor(deps) {
       this.deps = deps;
     }
-    keyFor(img) {
-      return imageKey(img.currentSrc || img.src, img.naturalWidth, img.naturalHeight);
-    }
     /** İki görsele yayılmış cümle: ham parçalar tek cümle çevrilir (önbellekli), Türkçesi parçalara bölünür. */
     async translateJoined(texts,signal){const {translator,cache,settings}=this.deps;
       const request=Contract.normalizeRequest({balloons:[{id:'joined',text:Contract.prepareSource(Contract.joinSources(texts),settings.glossary)}],glossary:settings.glossary});
@@ -687,12 +721,41 @@
       if(signal)abortIfNeeded(signal);
       if(!r){r=await translator.translate(request,signal,description.engine);if(signal)abortIfNeeded(signal);Contract.validate(r.translations,request);await cache.put('tr',Contract.cacheIdentity(r.engine,request),r,r.engine.version);}
       return Contract.splitTranslation(r.translations[0],texts);}
-    /** onPartial(result): çeviriler geldikçe sıralı balon dizisi; bekleyen balonlarda tr=null. */
-    async process(img, signal, onPartial, isVisible = () => true) {
-      const timing={started:performance.now(),ocrMs:0,translationMs:0,ocrCacheHit:false};
-      const { ocr, translator, cache } = this.deps;
-      if(img.naturalWidth>8192||img.naturalWidth*img.naturalHeight>180000000)throw new PermanentError("Görsel güvenli bellek sınırını aşıyor");
-      let data;try {const r=await fetch(img.currentSrc||img.src,{cache:'no-cache',signal});if(!r.ok)throw Error('HTTP '+r.status);const blob=await r.blob();if(blob.size>24*1024*1024)throw new PermanentError('Görsel 24 MB sınırını aşıyor');data=await new Promise((resolve,reject)=>{const f=new FileReader();f.onload=()=>resolve(f.result);f.onerror=()=>reject(f.error);f.readAsDataURL(blob);});}catch(e){abortIfNeeded(signal);const r=await chrome.runtime.sendMessage({type:'imageData',url:img.currentSrc||img.src});if(!r?.ok)throw new PermanentError(r?.error||String(e));data=r.result;}
+    async readImage(img, signal, timing) {
+      const {ocr, cache} = this.deps;
+      if (img.naturalWidth > 8192 || img.naturalWidth * img.naturalHeight > 180000000) {
+        throw new PermanentError("Görsel güvenli bellek sınırını aşıyor");
+      }
+      const url = img.currentSrc || img.src;
+      let data;
+      try {
+        const response = await fetch(url, {signal});
+        if (!response.ok) throw Error('HTTP ' + response.status);
+        const blob = await response.blob();
+        if (blob.size > 24 * 1024 * 1024) throw new PermanentError('Görsel 24 MB sınırını aşıyor');
+        data = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+      } catch (error) {
+        abortIfNeeded(signal);
+        if (error instanceof PermanentError) throw error;
+        const requestId = crypto.randomUUID();
+        const cancel = () => {
+          void chrome.runtime.sendMessage({type: 'cancelImage', requestId}).catch(() => {});
+        };
+        signal.addEventListener('abort', cancel, {once: true});
+        try {
+          const response = await chrome.runtime.sendMessage({type: 'imageData', url, requestId});
+          if (!response?.ok) throw new PermanentError(response?.error || String(error));
+          data = response.result;
+        } finally {
+          signal.removeEventListener('abort', cancel);
+        }
+      }
+      abortIfNeeded(signal);
       const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data))),b=>b.toString(16).padStart(2,'0')).join('');
       const key=digest;
       abortIfNeeded(signal);
@@ -701,11 +764,12 @@
       let bubbles = await cache.get("ocr", key, ocrCacheVersion);
       timing.ocrCacheHit=!!bubbles;const ocrStart=performance.now();
       if (!bubbles) {
-        let res;img.__mfData=data;try{res = await ocr.recognize(img, signal);}finally{delete img.__mfData;}
+        const res = await ocr.recognize(data, signal);
         abortIfNeeded(signal);
         const grouped = dedupeBubbles(groupLines(dedupeBubbles(res.lines), {rtl: this.deps.rtl}));
+        const imageId = hash53(key);
         bubbles = grouped.map((g, i) => ({
-          id: `${hash53(key)}-${i}`,
+          id: `${imageId}-${i}`,
           box: normalizeBox(g.box, res.width, res.height),
           appearanceLines: g.lines.filter(line => (line.text.match(/\p{L}/gu) || []).length >= 4)
             .sort((a, b) => b.box.w - a.box.w).slice(0, 3)
@@ -720,8 +784,24 @@
         }
         await cache.put("ocr", key, bubbles, ocrCacheVersion);
       }
-      delete img.__mfData;timing.ocrMs=performance.now()-ocrStart;
-      bubbles=sortReadingOrder(bubbles,this.deps.rtl);
+      timing.ocrMs = performance.now() - ocrStart;
+      return {data, bubbles: sortReadingOrder(bubbles, this.deps.rtl)};
+    }
+    async process(img, signal, onPartial, isVisible = () => true, imageState = img) {
+      abortIfNeeded(signal);
+      const timing = {started: performance.now(), ocrMs: 0, translationMs: 0, ocrCacheHit: false};
+      const {translator, cache, prepared} = this.deps;
+      // Ön çeviriden sonra yalnızca OCR sonuçlarını paylaş. Kaynak pikselleri bellekte tutma.
+      let bubbles = prepared?.get(imageState);
+      let data;
+      if (bubbles) {
+        timing.ocrCacheHit = true;
+      } else {
+        ({data, bubbles} = await this.readImage(img, signal, timing));
+        abortIfNeeded(signal);
+        prepared?.set(imageState, bubbles);
+      }
+      if (this.deps.settings.translationMode !== 'claude') data = undefined;
       if (bubbles.length === 0){this.deps.onTiming?.({...timing,totalMs:performance.now()-timing.started});return [];}
       // Birden çok balona bölünmüş cümle tek parça çevrilir, Türkçesi balonlara paylaştırılır ("IS IT JUST ME," + "OR HAS THE VP...").
       const groups=Contract.continuationGroups(bubbles),expand=trs=>{const out=new Array(bubbles.length).fill(null);groups.forEach((g,k)=>{if(trs[k]==null)return;const parts=g.length>1?Contract.splitTranslation(trs[k],g.map(i=>bubbles[i].text)):[trs[k]];g.forEach((i,j)=>out[i]=parts[j]);});return out;};
@@ -759,7 +839,7 @@
     let translator = new RealTranslator(settings);
     let lastEngine='Henüz çeviri yapılmadı';const warnings=[];
     const results=new WeakMap();
-    const onResult=(img,result)=>{results.set(img,result);lastEngine=result[0]?.engine||lastEngine;};
+    const onResult = (_img, result) => { lastEngine = result[0]?.engine || lastEngine; };
     // --- Görsel sınırında bölünen cümleler (webtoon görselleri sabit yükseklikte dilimlenir; balon iki görsele yayılabilir) ---
     const stitchCache=new Map(),stitching=new Set();
     function docOrder(a,b){return a===b?0:a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1;}
@@ -787,12 +867,13 @@
     const onWarning=message=>{if(!warnings.includes(message)){warnings.push(message);if(warnings.length>10)warnings.shift();}};
     const timings=[];const onTiming=t=>{timings.push(t);if(timings.length>100)timings.shift();};
     const isGemma=()=>settings.translationMode==='ollama';
-    const makePipeline=()=>new Pipeline({ ocr, translator, cache, rtl: settings.readingDirection === "rtl", onTiming, settings, onResult, onWarning });
+    let prepared = new WeakMap();
+    const makePipeline=()=>new Pipeline({ ocr, translator, cache, prepared: isGemma() && settings.quickPreview ? prepared : undefined, rtl: settings.readingDirection === "rtl", onTiming, settings, onResult, onWarning });
     let pipeline = makePipeline();
     // Hızlı ön çeviri: OCR + Chrome çevirisi kendi kuyruğunda; bitince aynı görsel TranslateGemma kuyruğuna girer (OCR önbellekten gelir).
     let previewTranslator=null,previewPipeline=null,previews=new WeakMap();
     function resetPreview(){previewQueue.cancelAll({includeRunning:true});previewTranslator?.local?.destroy();previewTranslator=previewPipeline=null;previews=new WeakMap();
-      if(isGemma()&&settings.quickPreview&&globalThis.MangaFlowChrome){previewTranslator=new PreviewTranslator(settings);previewPipeline=new Pipeline({ocr,translator:previewTranslator,cache,rtl:settings.readingDirection==='rtl',settings});}}
+      if(isGemma()&&settings.quickPreview&&globalThis.MangaFlowChrome){previewTranslator=new PreviewTranslator(settings);previewPipeline=new Pipeline({ocr,translator:previewTranslator,cache,prepared,rtl:settings.readingDirection==='rtl',settings});}}
     /** TranslateGemma'dan henüz gelmeyen (veya kullanılamayan) balonlarda ön çeviri kalır. */
     function withPreview(img,list){const byId=new Map((previews.get(img)||[]).map(b=>[b.id,b]));return list.map(b=>{const p=b.tr==null?byId.get(b.id):null;return p?.tr?{...b,tr:p.tr,issue:p.issue}:b;});}
     let engineState='Motorlar ilk görselde yüklenir';
@@ -802,9 +883,8 @@
     const attempts = /* @__PURE__ */ new Map();
     let manualRun=false;
     let completedElements = new WeakSet();
-    const finished = /* @__PURE__ */ new Set();
-    const doneKeys = /* @__PURE__ */ new Set();
-    let failed = 0;
+    const retryAfter = new Map();
+    let clearing = false;
     let generation = 0;
     const permanentKeys = /* @__PURE__ */ new Set();
     const queue = new TaskQueue(1, (key, err) => {
@@ -814,6 +894,11 @@
     const previewQueue = new TaskQueue(2, (key, err) => { if (err instanceof PermanentError && /^Hızlı ön çeviri/.test(err.message)) onWarning(err.message); });
     function pushError(src, err) {
       const message = err instanceof Error ? err.message : String(err);
+      const previous = errors.at(-1);
+      if (previous?.message === message && Date.now() - previous.time < 5000) {
+        previous.time = Date.now();
+        return;
+      }
       errors.push({ src: src.slice(0, 80), message, time: Date.now() });
       if (errors.length > MAX_ERRORS) errors.shift();
     }
@@ -823,7 +908,6 @@
       const prevDirection=settings.readingDirection;
       const wasAuto=settings.autoTranslate;settings = sanitizeSettings(next);
       if(wasAuto&&!settings.autoTranslate){manualRun=false;generation++;queue.cancelAll({includeRunning:true});previewQueue.cancelAll({includeRunning:true});}
-      if(!wasAuto&&settings.autoTranslate){for(const t of watcher.tracked())if(t.priority!==null)schedule(t.img,t.priority);}
       // Ön çeviri açıkken TranslateGemma görselleri tek tek bitirir; görünen görsel sırayı paylaşmaz.
       queue.setConcurrency(isGemma()&&settings.quickPreview?1:concurrencyFor(settings.profile));
       overlay.setShowOriginal(settings.showOriginal);
@@ -835,87 +919,148 @@
         generation++;queue.cancelAll({includeRunning:true});
         translator.local?.destroy();translator = new RealTranslator(settings);
         warmed = false;
+        prepared = new WeakMap();
         pipeline = makePipeline();
         warnings.length=0;resetPreview();
-        completedElements=new WeakSet();
-      finished.clear();
-        doneKeys.clear();
+        completedElements = new WeakSet();
         attempts.clear();
+        retryAfter.clear();
         permanentKeys.clear();
-        failed = 0;
+        errors.length = 0;
+        lastEngine = 'Henüz çeviri yapılmadı';
         overlay.clear();
-        for (const t of watcher.tracked()) if (t.priority !== null && settings.autoTranslate) schedule(t.img, t.priority);
+        if (settings.autoTranslate || manualRun) feedQueue();
+      } else if (!wasAuto && settings.autoTranslate) {
+        feedQueue();
       }
     }
     let warmed = false;
     /** İlk görselde OCR ve çeviri modellerini paralel yükler; aksi halde model ancak ilk OCR bitince yüklenmeye başlar. */
     function warmup() {
-      if (warmed) return;
+      if (warmed || session.signal.aborted) return;
       warmed = true;
       void engine('warmupOcr', {}, session.signal).catch(() => {});
-      void translator.warmup(session.signal).catch(() => { warmed = false; });
+      const current = translator;
+      void current.warmup(session.signal).catch(() => {
+        if (translator === current) warmed = false;
+      });
+    }
+    function matchingImages(key) {
+      const images = [];
+      for (const [img, state] of watcher.states) {
+        if (state.key === key && state.src === (img.currentSrc || img.src) && img.isConnected) images.push(img);
+      }
+      return images;
     }
     function schedule(img, prio) {
-      const key = pipeline.keyFor(img);
-      // overlay.has yerine completedElements: kısmi çevirisi gösterilmiş ama iptal edilmiş görsel yeniden kuyruğa girebilmeli.
-      if (completedElements.has(img) || permanentKeys.has(key)) return;
+      const state = watcher.states.get(img);
+      if (clearing || !state || completedElements.has(img) || state.src !== (img.currentSrc || img.src)) return;
+      const key = state.key;
+      if (permanentKeys.has(key) || retryAfter.get(key) > Date.now()) return;
+      // Bir anahtarı izleyen birden çok öğe, işlemin bitişini yalnızca bir kez ele alır.
+      if (queue.has(key) || previewQueue.has(key)) {
+        updatePriority(key);
+        return;
+      }
       warmup();
       const gen = generation;
       if (previewPipeline && !previews.has(img)) {
-        const same=()=>watcher.tracked().filter(t=>pipeline.keyFor(t.img)===key&&!completedElements.has(t.img)),stage=previewPipeline;
-        void previewQueue.enqueue(key, prio, async (signal) => {
-          const result = await stage.process(img, signal, (partial) => { if (gen === generation && !signal.aborted) for (const t of same()) overlay.render(t.img, partial); });
+        const stage = previewPipeline;
+        let sourceState;
+        void previewQueue.enqueue(key, prio, async signal => {
+          const source = matchingImages(key).find(element => !completedElements.has(element));
+          if (!source || gen !== generation || signal.aborted) return;
+          sourceState = watcher.states.get(source);
+          const result = await stage.process(source, signal, partial => {
+            if (gen !== generation || signal.aborted) return;
+            for (const target of matchingImages(key)) {
+              if (!completedElements.has(target)) overlay.render(target, partial);
+            }
+          }, () => true, sourceState);
           if (gen !== generation || signal.aborted) return;
-          for (const t of same()) { previews.set(t.img, result); overlay.render(t.img, result); }
-        }).then((res) => {
+          for (const target of matchingImages(key)) {
+            if (completedElements.has(target)) continue;
+            previews.set(target, result);
+            overlay.render(target, result);
+          }
+        }).then(res => {
           if (gen !== generation || (res !== "done" && res !== "error")) return;
-          // Ön çeviri başarısızsa beklenmez; asıl motor kendi hatasını raporlar.
-          if (!previews.has(img)) previews.set(img, []);
-          const now = watcher.tracked().find((t) => t.img === img);
-          if (now && (settings.autoTranslate || manualRun) && (now.priority !== null || manualRun)) schedule(img, now.priority ?? 2);
+          const targets = matchingImages(key).filter(target => !completedElements.has(target));
+          const lines = prepared.get(sourceState);
+          for (const target of targets) {
+            if (!previews.has(target)) previews.set(target, []);
+            if (lines) prepared.set(watcher.states.get(target), lines);
+          }
+          const next = targets.find(target => watcher.states.get(target).prio !== null) || (manualRun && targets[0]);
+          if (next && (settings.autoTranslate || manualRun)) schedule(next, watcher.states.get(next).prio ?? 2);
         });
         return;
       }
-      void queue.enqueue(key, prio, async (signal) => {
-        const result = await pipeline.process(img, signal, (partial) => {
+      const stage = pipeline;
+      void queue.enqueue(key, prio, async signal => {
+        const target = matchingImages(key).find(element => !completedElements.has(element));
+        if (!target || gen !== generation || signal.aborted) return;
+        const result = await stage.process(target, signal, partial => {
           if (gen !== generation || signal.aborted) return;
-          for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key&&!completedElements.has(t.img))overlay.render(t.img,withPreview(t.img,partial));
-        }, () => watcher.tracked().some((t) => t.img === img && t.priority === 0));
+          for (const element of matchingImages(key)) {
+            if (!completedElements.has(element)) overlay.render(element, withPreview(element, partial));
+          }
+        }, () => matchingImages(key).some(element => watcher.states.get(element).prio === 0), watcher.states.get(target));
         if (gen !== generation || signal.aborted) return;
-        for(const t of watcher.tracked())if(pipeline.keyFor(t.img)===key){const shown=withPreview(t.img,result);overlay.render(t.img,shown);completedElements.add(t.img);results.set(t.img,shown);stitchAround(t.img);}
-        finished.add(key);
-        doneKeys.add(key);if(doneKeys.size>5000)doneKeys.delete(doneKeys.values().next().value);
-      }).then((res) => {
-        if (res !== "error") return;
+        for (const element of matchingImages(key)) {
+          if (completedElements.has(element)) continue;
+          const shown = withPreview(element, result);
+          overlay.render(element, shown);
+          completedElements.add(element);
+          results.set(element, shown);
+          prepared.delete(watcher.states.get(element));
+          previews.delete(element);
+          stitchAround(element);
+        }
+        attempts.delete(key);
+        retryAfter.delete(key);
+      }).then(res => {
+        if (res !== "error" || gen !== generation) return;
         const n = (attempts.get(key) ?? 0) + 1;
         attempts.set(key, n);
-        const permanent = permanentKeys.has(key);
-        if (permanent || n >= MAX_ATTEMPTS) {
-          // Deneme hakkı bitti: besleyici (feeder) her 1,5 sn'de yeniden kuyruğa almasın; "Geçerli sayfayı çevir" sıfırlar.
+        if (permanentKeys.has(key) || n >= MAX_ATTEMPTS) {
           permanentKeys.add(key);
-          finished.add(key);if(finished.size>5000)finished.delete(finished.values().next().value);
-          failed++;
-        } else if (gen === generation) {
-          setTimeout(() => {
-            if (gen === generation && img.isConnected) schedule(img, 2);
-          }, 1e3 * 2 ** n);
-        }
-      });
-    }
-    const watcher = new ImageWatcher({
-      ignore: (img) => !!img.closest(`#${HOST_ID}`),
-      onChange: (img, prio) => {
-        if (prio === null) {
-          queue.cancel(pipeline.keyFor(img));previewQueue.cancel(pipeline.keyFor(img));
+          retryAfter.delete(key);
           return;
         }
-        if (previewPipeline) queue.reprioritize(pipeline.keyFor(img), prio);
-        if (settings.autoTranslate) schedule(img, prio);
-        else queue.reprioritize(pipeline.keyFor(img), prio);
+        retryAfter.set(key, Date.now() + 1000 * 2 ** n);
+      });
+    }
+    function updatePriority(key) {
+      if (!queue.has(key) && !previewQueue.has(key)) return;
+      let priority = Infinity;
+      for (const [img, state] of watcher.states) {
+        if (state.key !== key || completedElements.has(img)) continue;
+        if (state.prio !== null) priority = Math.min(priority, state.prio);
+        else if (manualRun) priority = Math.min(priority, 2);
+      }
+      for (const jobs of [queue, previewQueue]) {
+        if (priority === Infinity) jobs.cancel(key);
+        else jobs.reprioritize(key, priority);
+      }
+    }
+    const watcher = new ImageWatcher({
+      ignore: img => !!img.closest(`#${HOST_ID}`),
+      onChange: (img, prio) => {
+        const {key} = watcher.states.get(img);
+        if (queue.has(key) || previewQueue.has(key)) updatePriority(key);
+        else if (prio !== null && settings.autoTranslate) schedule(img, prio);
       },
-      onRemove: (img) => {
-        completedElements.delete(img);delete img.__mfData;previews.delete(img);
-        queue.cancel(pipeline.keyFor(img));previewQueue.cancel(pipeline.keyFor(img));
+      onRemove: (img, key) => {
+        completedElements.delete(img);
+        results.delete(img);
+        previews.delete(img);
+        updatePriority(key);
+        if (!matchingImages(key).length) {
+          permanentKeys.delete(key);
+          attempts.delete(key);
+          retryAfter.delete(key);
+        }
         overlay.remove(img);
       }
     });
@@ -924,10 +1069,8 @@
     function newChapter() {
       manualRun=false;warnings.length=0;
       permanentKeys.clear();
-      finished.clear();
-      doneKeys.clear();for(const t of watcher.tracked())if(completedElements.has(t.img))doneKeys.add(pipeline.keyFor(t.img));
       attempts.clear();
-      failed = 0;
+      retryAfter.clear();
       errors.length = 0;
     }
     let navTimers=[];
@@ -938,18 +1081,42 @@
       const check=()=>{if(before.some(({img,src})=>img.isConnected&&(img.currentSrc||img.src)===src))return;navTimers.forEach(clearTimeout);navTimers=[];newChapter();};
       navTimers=[300,1500,4000].map(ms=>setTimeout(check,ms));
     }
-    const feeder=setInterval(()=>{if(!settings.autoTranslate&&!manualRun)return;for(const t of watcher.tracked().filter(t=>(manualRun||t.priority!==null)&&!completedElements.has(t.img)&&!permanentKeys.has(pipeline.keyFor(t.img))&&!queue.has(pipeline.keyFor(t.img))&&!previewQueue.has(pipeline.keyFor(t.img))).sort((a,b)=>(previewPipeline?previews.has(a.img)-previews.has(b.img):0)||(a.priority??2)-(b.priority??2)).slice(0,5))schedule(t.img,t.priority??2);},1500);
+    function feedQueue() {
+      if (clearing || session.signal.aborted || (!settings.autoTranslate && !manualRun)) return;
+      const candidates = [];
+      const now = Date.now();
+      for (const [img, {key, prio}] of watcher.states) {
+        if ((!manualRun && prio === null) || completedElements.has(img) || permanentKeys.has(key)
+            || retryAfter.get(key) > now || queue.has(key) || previewQueue.has(key)) continue;
+        candidates.push({img, priority: prio ?? 2});
+      }
+      candidates.sort((a, b) => a.priority - b.priority || Number(previews.has(b.img)) - Number(previews.has(a.img)));
+      const scheduled = new Set();
+      for (const {img, priority} of candidates) {
+        const key = watcher.states.get(img).key;
+        if (scheduled.has(key)) continue;
+        schedule(img, priority);
+        scheduled.add(key);
+        if (scheduled.size >= 8) break;
+      }
+    }
+    const feeder = setInterval(feedQueue, 1500);
     const nav = window.navigation;
     const onNavEvent = () => onNavigate();
     nav?.addEventListener("navigatesuccess", onNavEvent);
     window.addEventListener("popstate", onNavEvent);
     function status() {
+      let done = 0, failed = 0;
+      for (const [img, state] of watcher.states) {
+        if (completedElements.has(img)) done++;
+        else if (permanentKeys.has(state.key)) failed++;
+      }
       return {
         active: true,
         total: watcher.size,
         queued: queue.pendingCount + previewQueue.pendingCount,
         running: queue.runningCount + previewQueue.runningCount,
-        done: doneKeys.size,
+        done,
         failed,
         ocrEngine: ocr.id,
         translator: translator.id,
@@ -967,8 +1134,12 @@
             pollEngineState();reply({ ok: true, status: status() });
             break;
           case "translateNow":
-            manualRun=true;permanentKeys.clear();attempts.clear();
-            for (const t of watcher.tracked()) schedule(t.img, t.priority === 0 ? 0 : t.priority === 1 ? 1 : 2);
+            manualRun = true;
+            permanentKeys.clear();
+            attempts.clear();
+            retryAfter.clear();
+            errors.length = 0;
+            feedQueue();
             reply({ ok: true, status: status() });
             break;
           case "settingsChanged":
@@ -976,16 +1147,25 @@
             reply({ ok: true, status: status() });
             break;
           case "clearCache":
-            generation++;queue.cancelAll({includeRunning:true});resetPreview();
+            clearing = true;
+            generation++;
+            manualRun = false;
+            queue.cancelAll({includeRunning: true});
+            prepared = new WeakMap();
+            pipeline = makePipeline();
+            resetPreview();
             void cache.clear().then(() => {
-              attempts.clear();permanentKeys.clear();failed=0;
-              warnings.length=0;
-        completedElements=new WeakSet();
-      finished.clear();
-              doneKeys.clear();
+              attempts.clear();
+              permanentKeys.clear();
+              retryAfter.clear();
+              stitchCache.clear();
+              errors.length = 0;
+              warnings.length = 0;
+              completedElements = new WeakSet();
               overlay.clear();
-              reply({ ok: true, status: status() });
-            }).catch((e) => reply({ ok: false, error: String(e) }));
+              reply({ok: true, status: status()});
+            }).catch(error => reply({ok: false, error: String(error)}))
+              .finally(() => { clearing = false; });
             return true;
           case "deactivate":
             onDeactivate();
@@ -1011,9 +1191,10 @@
       overlay.destroy();translator.local?.destroy();
       void cache.close();
     }
+    const initialGeneration = generation;
     void loadSettings().catch(() => DEFAULT_SETTINGS).then((s) => {
       if (session.signal.aborted) return;
-      applySettings(s);
+      if (generation === initialGeneration) applySettings(s);
       watcher.start();
     });
     return destroy;

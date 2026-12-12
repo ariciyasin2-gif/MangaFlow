@@ -3,6 +3,47 @@ const code=fs.readFileSync(__dirname+'/../content.js','utf8').replace('  start()
 (async()=>{await test('Kuyruk aynı anahtarı birleştirir ve en fazla 8 görev tutar',async()=>{const q=new TaskQueue(1);let count=0,release;const p=q.enqueue('a',0,()=>new Promise(r=>release=r));assert.equal(q.enqueue('a',0,()=>count++),p);for(let i=0;i<20;i++)q.enqueue('x'+i,1,()=>count++);assert.equal(q.tasks.size,8);await Promise.resolve();release();await p;await new Promise(r=>setTimeout(r,10));assert.equal(count,7);});
 await test('Çalışan ve bekleyen iş iptali',async()=>{const q=new TaskQueue(1);let signal,release;const a=q.enqueue('a',0,s=>{signal=s;return new Promise(r=>release=r);});const b=q.enqueue('b',1,()=>assert.fail('İptal edilen iş başladı'));await Promise.resolve();q.cancelAll({includeRunning:true});assert.equal(signal.aborted,true);release();assert.equal(await a,'cancelled');assert.equal(await b,'cancelled');});
 await test('IndexedDB sürüm geçersizleştirme ve temizleme',async()=>{const c=new Cache('test-'+Date.now());await c.put('ocr','a',[{text:'REAL'}],'1');assert.equal((await c.get('ocr','a','1'))[0].text,'REAL');assert.equal(await c.get('ocr','a','2'),undefined);await c.put('tr','b','Merhaba','1');await c.clear();assert.equal(await c.get('tr','b','1'),undefined);await c.close();});
+await test('Ön çeviri ve ana motor görüntüyü bir kez indirir ve okur', async () => {
+  let downloads = 0, reads = 0;
+  ctx.fetch = async () => { throw Error('CDN'); };
+  ctx.chrome = {runtime: {sendMessage: async () => {
+    downloads++;
+    return {ok: true, result: 'data:image/png;base64,AAAA'};
+  }}};
+  const cache = new Cache('prepared-' + Date.now()), prepared = new WeakMap();
+  const img = {src: 'https://example.test/shared.png', naturalWidth: 800, naturalHeight: 800};
+  const ocr = {version: 'test', recognize: async data => {
+    reads++;
+    assert.equal(data, 'data:image/png;base64,AAAA');
+    return {width: 800, height: 800, lines: [
+      {text:'HELLO THERE!', confidence:90, box:{x:22,y:30,w:210,h:35}}
+    ]};
+  }};
+  for (const id of ['chrome', 'ollama']) {
+    const engine = {id, model:id, version:'v1'};
+    const translator = {describe: async () => ({engine, warnings: []}),
+      translate: async () => ({engine, translations:['Merhaba!']})};
+    const pipeline = new Pipeline({cache, prepared, ocr, translator, settings:{translationMode:id, glossary:{}}});
+    const result = await pipeline.process(img, new AbortController().signal);
+    assert.equal(result[0].engine, id);
+  }
+  assert.equal(downloads, 1);
+  assert.equal(reads, 1);
+  assert.ok(!JSON.stringify(prepared.get(img)).includes('base64'));
+  await cache.close();
+});
+await test('OCR ve çeviri önbelleği dönüşümlü yazıldığında ikisi de budanır', async () => {
+  const limits = {maxEntries: 4, maxBytes: 8192};
+  const cache = new Cache('prune-' + Date.now(), indexedDB, {ocr: limits, tr: limits});
+  for (let i = 0; i < 50; i++) {
+    await cache.put('ocr', String(i), [i], '1');
+    await cache.put('tr', String(i), [i], '1');
+  }
+  const stats = await cache.stats();
+  assert.equal(stats.ocr.entries, 4);
+  assert.equal(stats.tr.entries, 4);
+  await cache.close();
+});
 await test('Parça örtüşmesi aynı metni iki kez üretmez',()=>{const l={text:'HELLO!',confidence:96,box:{x:20,y:1700,w:120,h:40}};assert.equal(dedupeBubbles([l,JSON.parse(JSON.stringify(l))]).length,1);});
 await test('Yakın iki sütun ayrı kalır, RTL sırası çalışır',()=>{const ls=[{text:'LEFT',confidence:90,box:{x:10,y:10,w:100,h:30}},{text:'RIGHT',confidence:90,box:{x:220,y:10,w:100,h:30}}];const b=groupLines(ls);assert.equal(b.length,2);assert.equal(sortReadingOrder(b,true)[0].text,'RIGHT');});
 await test('Satır sonu tiresi birleştirilir, kekeleme ve çizim gürültüsü korunur/elenir',()=>{assert.equal(joinLines(['FROM THE TRAIN-','ING.']),'FROM THE TRAINING.');assert.equal(joinLines(['I-','I DON\'T KNOW']),'I- I DON\'T KNOW');assert.equal(looksLikeText('|=~ /'),false);assert.equal(looksLikeText('WAIT...'),true);assert.equal(groupLines([{text:'HEY THERE',confidence:90,box:{x:100,y:10,w:120,h:30}},{text:'|/= ~',confidence:90,box:{x:100,y:45,w:60,h:30}}])[0].text,'HEY THERE');});

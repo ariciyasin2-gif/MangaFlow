@@ -314,10 +314,12 @@
       return this.layers.has(img);
     }
     setShowOriginal(v) {
+      if (this.showOriginal === v) return;
       this.showOriginal = v;
       this.host.style.display = v ? "none" : "";if(!v)this.schedule();
     }
     setFontScale(s) {
+      if (this.fontScale === s) return;
       this.fontScale = s;
       for (const l of this.layers.values()) l.lastW = -1;
       this.schedule();

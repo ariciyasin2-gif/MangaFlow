@@ -70,10 +70,15 @@ async function loadSettings() {
   const r = await chrome.storage.local.get(KEY);
   return sanitizeSettings(r[KEY]);
 }
-async function saveSettings(patch) {
-  const next = sanitizeSettings({ ...await loadSettings(), ...patch });
-  await chrome.storage.local.set({ [KEY]: next });
-  return next;
+let settingsWrite = Promise.resolve();
+function saveSettings(patch) {
+  const save = settingsWrite.then(async () => {
+    const next = sanitizeSettings({ ...await loadSettings(), ...patch });
+    await chrome.storage.local.set({ [KEY]: next });
+    return next;
+  });
+  settingsWrite = save.catch(() => {});
+  return save;
 }
 const $ = (id) => document.getElementById(id);
 let tabId;

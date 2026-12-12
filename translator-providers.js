@@ -91,14 +91,24 @@ export class TranslatorRouter {
   async activate(mode) { if (this.active && this.active !== mode) await this.providers[this.active].dispose(); this.active = mode; }
   async describe(raw) {
     const options = C.options(raw);
-    try { await this.activate(options.translationMode); return { engine: await this.providers[options.translationMode].describe(options), warnings: [] }; }
+    try {
+      const engine = await this.providers[options.translationMode].describe(options);
+      await this.activate(options.translationMode);
+      return {engine, warnings: []};
+    }
     catch (e) { if (!options.allowOpusFallback || options.translationMode === 'opus') throw e; await this.activate('opus'); return { engine: C.OPUS, warnings: ['TranslateGemma kullanılamadı; izninizle OPUS-MT kullanıldı. ' + e.message] }; }
   }
   async translate(raw, rawOptions, expected, signal) {
-    const options = C.options(rawOptions), request = C.normalizeRequest(raw), { engine, warnings } = await this.describe(options);
+    abortIfCancelled(signal);
+    const options = C.options(rawOptions), request = C.normalizeRequest(raw);
+    // OllamaClient.translate her istekte güncel model özetini zaten doğrular.
+    const knownGemma = options.translationMode === 'ollama' && expected?.id === 'ollama'
+      && expected.model === options.ollamaModel && options.ollamaEnabled;
+    const {engine, warnings} = knownGemma ? {engine: expected, warnings: []} : await this.describe(options);
     abortIfCancelled(signal);
     try {
       const result = await this.providers[engine.id].translate(request, options, engine.id === expected?.id ? expected : engine, signal);
+      if (knownGemma) await this.activate('ollama');
       return { ...result, warnings: [...new Set([...warnings, ...result.warnings])] };
     } catch (e) {
       if (signal?.aborted || !options.allowOpusFallback || engine.id === 'opus') throw e;

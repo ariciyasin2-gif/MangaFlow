@@ -182,7 +182,7 @@ export async function recognizeImage(img, width, height, deps, opts = {}, signal
 }
 
 // --- Tarayıcı (offscreen belge) bağlantısı ---
-let enginePromise, lastRun = Promise.resolve();
+let enginePromise, warmupPromise, lastRun = Promise.resolve();
 /** İptal edilince hemen reddeder; alttaki iş bir sonraki adım sınırında kendisi durur. */
 export function interrupted(p, signal) { return new Promise((resolve, reject) => { const abort = () => reject(abortError()); if (signal.aborted) return abort(); signal.addEventListener('abort', abort, { once: true }); Promise.resolve(p).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort)); }); }
 function loadEngine(onState) {
@@ -200,16 +200,24 @@ function loadEngine(onState) {
 }
 /** Modelleri yükler ve küçük bir boş çalıştırmayla WASM çekirdeklerini/belleği hazırlar (ilk gerçek görsel daha hızlı başlar). */
 export async function warmupPaddle(onState) {
+  if (warmupPromise) return warmupPromise;
   const run = lastRun.then(async () => {
     const { ort, det, rec } = await loadEngine(onState);
     await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', new Float32Array(3 * 64 * 64), [1, 3, 64, 64]) });
     await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', new Float32Array(3 * 48 * 96), [1, 3, 48, 96]) });
   });
   lastRun = run.catch(() => {});
-  await run;
+  warmupPromise = run;
+  try {
+    await run;
+  } catch (error) {
+    if (warmupPromise === run) warmupPromise = undefined;
+    throw error;
+  }
 }
 /** Zaman aşımı: oturumlar bir sonraki istekte yeniden oluşturulur; eskiler, süren çalıştırma bitince serbest bırakılır. */
 export function cancelPaddle() {
+  warmupPromise = undefined;
   const old = enginePromise, running = lastRun; enginePromise = undefined;
   old?.then(d => running.finally(() => { d.det.release?.(); d.rec.release?.(); })).catch(() => {});
 }
@@ -218,10 +226,16 @@ export async function recognizePaddle(data, signal, onState) {
   const start = performance.now(), previous = lastRun;
   const work = (async () => {
     // Aynı oturumda iki çalıştırma üst üste binmez; önceki iş takılı kaldıysa motor yenilenir.
-    let settled = false; await Promise.race([previous.then(() => { settled = true; }), new Promise(r => setTimeout(r, PREVIOUS_RUN_WAIT))]);
+    let timer;
+    const settled = await Promise.race([
+      previous.then(() => true),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), PREVIOUS_RUN_WAIT); })
+    ]);
+    clearTimeout(timer);
     if (!settled) cancelPaddle();
     if (signal.aborted) throw abortError();
     const deps = await loadEngine(onState);
+    if (signal.aborted) throw abortError();
     const img = await createImageBitmap(await (await fetch(data)).blob());
     try {
       if (img.width > 8192 || img.width * img.height > 180000000) throw Error('Görsel güvenli bellek sınırını aşıyor');

@@ -53,8 +53,19 @@ await site.evaluate(()=>document.querySelector('#long').scrollIntoView());await 
 await msg({type:'deactivate'});assert.ok((await page.evaluate(tabId=>chrome.runtime.sendMessage({type:'inject',tabId}),tabId)).ok);await msg({type:'translateNow'});await site.waitForFunction(()=>document.querySelectorAll('#mangaflow-root > div').length>=3,null,{timeout:180000});let st=(await msg({type:'getStatus'})).status;record('OCR ve çeviri önbelleği',st.timings.some(t=>t.ocrCacheHit&&t.translationCacheHits>0),st.timings);
 await msg({type:'clearCache'});await msg({type:'settingsChanged',settings:{autoTranslate:false}});await site.evaluate(()=>{const img=document.createElement('img');img.id='new';img.src='/changed.png';img.width=800;document.body.appendChild(img);img.scrollIntoView();});await msg({type:'settingsChanged',settings:{autoTranslate:true}});await msg({type:'translateNow'});await msg({type:'settingsChanged',settings:{autoTranslate:false}});await site.waitForTimeout(4000);st=(await msg({type:'getStatus'})).status;record('Otomatiği kapatınca eski sonuç gösterilmemesi',st.running===0&&await site.locator('#mangaflow-root > div').count()===0,{running:st.running,layers:await site.locator('#mangaflow-root > div').count()});
 await msg({type:'translateNow'});await site.waitForFunction(()=>document.querySelector('#mangaflow-root').innerText.includes('Nereye'),null,{timeout:180000});await site.screenshot({path:path.join(__dirname,'browser-result.png')});record('Dinamik görsel ve gerçek Türkçe çıktı',true,await site.locator('#mangaflow-root').innerText());
-const layersBefore=await site.locator('#mangaflow-root > div').count();await site.evaluate(()=>{const img=document.createElement('img');img.id='caps';img.src='/caps.png';img.width=800;document.body.appendChild(img);img.scrollIntoView();});await msg({type:'translateNow'});await site.waitForFunction(n=>document.querySelectorAll('#mangaflow-root > div').length>n,layersBefore,{timeout:180000});
-const capsText=await site.evaluate(()=>document.querySelector('#mangaflow-root').lastElementChild.innerText.trim());st=(await msg({type:'getStatus'})).status;
+await site.evaluate(() => {
+  const img = document.createElement('img');
+  img.id = 'caps';
+  img.src = '/caps.png';
+  img.width = 800;
+  document.body.appendChild(img);
+  img.scrollIntoView();
+});
+await msg({type:'translateNow'});
+const caps = site.locator('#mangaflow-root > div > div[title^="OF COURSE"]').first();
+await caps.waitFor({timeout:60000});
+const capsText = (await caps.innerText()).trim();
+st=(await msg({type:'getStatus'})).status;
 record('BÜYÜK HARF, tireli, iki cümleli balon uçtan uca',/Tabii/.test(capsText)&&/Söz/.test(capsText),{source:CAPS_LINES,text:capsText,errors:st.errors});
 // Gerçek OCR ile eğik satır, gerçek OPUS çevirisi ve mevcut kutunun düğmeyle yeniden biçimlenmesi.
 await site.evaluate(()=>{const img=document.createElement('img');img.src='/italic.png';img.width=800;document.body.appendChild(img);img.scrollIntoView();});
@@ -100,6 +111,16 @@ const mangaTimings=(await msg({type:'getStatus'})).status.timings.length;
 await msg({type:'settingsChanged',settings:{...styleState.settings,overlayFont:'Kalam'}});
 await site.waitForFunction(()=>[...document.querySelectorAll('#mangaflow-root > div > div[title^="SHADOWS RISE AGAIN"]')].some(el=>getComputedStyle(el.firstElementChild).fontFamily.includes('MangaFlow Kalam')),null,{timeout:5000});
 record('Manuel paketli font seçimi çeviriyi tekrar çalıştırmaz',(await msg({type:'getStatus'})).status.timings.length===mangaTimings,true);
+await site.evaluate(async () => {
+  const img = document.querySelector('#caps');
+  img.src = '/changed.png';
+  await img.decode();
+});
+await site.waitForFunction(() => document.querySelectorAll('#mangaflow-root > div > div[title^="WHERE ARE YOU"]').length === 2
+  && !document.querySelector('#mangaflow-root > div > div[title^="OF COURSE"]'), null, {timeout: 30000});
+const replaced = (await msg({type:'getStatus'})).status;
+record('Görsel değişince eski balon kalkar ve yinelenen görseller ayrı sayılır',
+  replaced.done === replaced.total && replaced.failed === 0, {done:replaced.done,total:replaced.total});
 await site.evaluate(()=>{history.pushState({},'', '/next');window.dispatchEvent(new PopStateEvent('popstate'));});await site.waitForTimeout(500);st=(await msg({type:'getStatus'})).status;record('Gezinmede görev temizliği',st.errors.length===0,{running:st.running,errors:st.errors});
 const fail=await invoke('ocr',{data:'data:image/png;base64,YmFk'});record('Hatalı görsel hata yanıtı',!fail.ok,fail);const recover=await invoke('ocr',{data:'data:image/png;base64,'+image().toString('base64')});record('Hatalı görselden sonra motor devamı',recover.ok,true);
 fs.writeFileSync(path.join(root,'test-failing-providers.js'),fs.readFileSync(path.join(root,'translator-providers.js'),'utf8').replace('C.OPUS.model,','"onnx-community/nonexistent-mangaflow-test",'));const brokenWorker=fs.readFileSync(wp,'utf8').replace("import { TranslatorRouter } from './translator-providers.js';","import { TranslatorRouter } from './test-failing-providers.js';");fs.writeFileSync(path.join(root,'test-failing-worker.js'),brokenWorker);const modelFailure=await page.evaluate(()=>new Promise(resolve=>{const w=new Worker(chrome.runtime.getURL('test-failing-worker.js'),{type:'module'});const timeout=setTimeout(()=>{w.terminate();resolve({error:'timeout'});},30000);w.onmessage=({data})=>{if(data.id){clearTimeout(timeout);w.terminate();resolve(data);}};w.onerror=e=>{clearTimeout(timeout);w.terminate();resolve({error:e.message});};w.postMessage({id:1,op:'translate',request:{balloons:[{id:'a',text:'Hello'}],glossary:{}},options:{translationMode:'opus'}});}));record('Model yükleme hatası',!!modelFailure.error&&modelFailure.error!=='timeout',modelFailure);
